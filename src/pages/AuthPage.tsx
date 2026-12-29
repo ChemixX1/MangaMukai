@@ -1,20 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import {
   AlertCircle,
-  Cake,
-  CalendarDays,
   ChevronDown,
-  Eye,
-  EyeOff,
   Loader2,
-  Lock,
-  Mail,
-  Phone,
-  User,
+
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Footer } from "../components/layout";
 import { MANGAMUKAI_API, SOCIAL_LOGIN_SESSION_URL, socialLoginUrl, wordpressUrl } from "../config/api";
 import { useTheme } from "../hooks/useTheme";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -23,11 +15,30 @@ import { clearSocialReturn, readSocialReturn, rememberSocialReturn, safeAuthRetu
 import { getUltimosCapitulos } from "../services/mangaService";
 import {
   getSharedAuthCovers,
+  isAdultMangaForAuth,
   setSharedAuthCovers,
   type SharedAuthCover,
 } from "../utils/authCoverCache";
 
+import discordIcon from '../assets/auth/discord.svg';
+import registerDiscordIcon from '../assets/auth/register-discord.svg';
+import registerGoogleIcon from '../assets/auth/register-google.svg';
+import { AuthUserIcon, AuthMailIcon, AuthBirthdayIcon, AuthCalendarIcon, AuthPhoneIcon, AuthLockIcon, AuthEyeOffIcon, AuthEyeIcon } from '../components/auth/AuthIcons';
+
+import googleIcon from '../assets/auth/google.svg';
+import DriftWall, { type DriftWallItem } from '../components/auth/DriftWall';
+
+import cover54961 from '../assets/auth/covers/54961.webp';
+import cover58016 from '../assets/auth/covers/58016.webp';
+import cover57841 from '../assets/auth/covers/57841.webp';
+import cover57821 from '../assets/auth/covers/57821.webp';
+import cover57410 from '../assets/auth/covers/57410.webp';
+import '../styles/auth.css';
+
 type CoverItem = SharedAuthCover;
+
+const FALLBACK_COVERS: CoverItem[] = [cover54961, cover58016, cover57841, cover57821, cover57410]
+  .map((src) => ({ src, title: 'Manga Mukai' }));
 
 interface AuthResponse {
   success?: boolean;
@@ -83,13 +94,13 @@ const SOCIAL_AUTH = [
   {
     provider: "discord",
     label: "Continuar con Discord",
-    icon: "https://cdn.simpleicons.org/discord/white",
+    icon: discordIcon,
     className: "border-[#6975f5] bg-[#5865F2] text-white hover:bg-[#4f5ae0]",
   },
   {
     provider: "google",
     label: "Continuar con Google",
-    icon: "https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg",
+    icon: googleIcon,
     className: "border-black/10 bg-white text-zinc-900 hover:bg-zinc-100",
   },
 ] as const;
@@ -112,12 +123,10 @@ const socialErrorMessage = (code: string, provider: string | null) =>
     providerLabel(provider),
   );
 
-const makeColumn = (covers: CoverItem[], offset: number) =>
-  Array.from({ length: 8 }, (_, index) => covers[(offset * 8 + index) % covers.length]);
-
 const selectCatalogCovers = (mangas: Awaited<ReturnType<typeof getUltimosCapitulos>>) => {
   const seen = new Set<string>();
   const available = mangas.reduce<CoverItem[]>((items, manga) => {
+    if (isAdultMangaForAuth(manga)) return items;
     const src = manga.portada?.trim();
     if (!src || seen.has(src)) return items;
     seen.add(src);
@@ -130,16 +139,37 @@ const selectCatalogCovers = (mangas: Awaited<ReturnType<typeof getUltimosCapitul
     [available[index], available[randomIndex]] = [available[randomIndex], available[index]];
   }
 
-  return available.slice(0, 48);
+  return available.slice(0, 24);
 };
-
-const countryFlag = (iso: string) => `https://flagcdn.com/w40/${iso}.png`;
 
 const formatBirthDate = (value: string) => {
   if (!value) return "";
   const [year, month, day] = value.split("-");
   return day && month && year ? `${day}/${month}/${year}` : value;
 };
+
+const parseBirthDate = (value: string) => {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
+  if (!match) return "";
+  const [, day, month, year] = match;
+  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  const iso = `${year}-${month}-${day}`;
+  return date.getUTCFullYear() === Number(year)
+    && date.getUTCMonth() + 1 === Number(month)
+    && date.getUTCDate() === Number(day)
+    && iso >= "1900-01-01"
+    && iso <= new Date().toISOString().slice(0, 10)
+    ? iso : "";
+};
+
+const formatTypedBirthDate = (value: string) => {
+  const digits = value.replace(/\D/g, "").slice(0, 8);
+  if (digits.length > 4) return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+  if (digits.length > 2) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return digits;
+};
+
+const countryFlag = (iso: string) => `https://flagcdn.com/w40/${iso}.png`;
 
 const CountryCodeSelect = ({
   value,
@@ -241,109 +271,12 @@ const AuthField = ({ label, children }: { label: string; children: ReactNode }) 
   </div>
 );
 
-const CoverColumn = ({
-  covers,
-  direction,
-}: {
-  covers: CoverItem[];
-  direction: "up" | "down" | "up-slow";
-}) => {
-  const renderGroup = (duplicate = false) => (
-    <div className="auth-cover-group" aria-hidden={duplicate || undefined}>
-      {covers.map((cover, index) => (
-        <div className="auth-cover-card" key={`${cover.src}-${index}-${duplicate ? "copy" : "original"}`}>
-          <img
-            src={cover.src}
-            alt=""
-            loading={duplicate ? "lazy" : "eager"}
-            fetchPriority={index === 0 && !duplicate ? "high" : "auto"}
-            decoding="async"
-            className="h-full w-full object-cover"
-          />
-        </div>
-      ))}
-    </div>
-  );
-
-  return (
-    <div className="auth-cover-viewport">
-      <div className={`auth-cover-route-track auth-cover-route-track-${direction}`}>
-        <div className={`auth-cover-column auth-cover-column-${direction}`}>
-          {renderGroup()}
-          {renderGroup(true)}
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const AuthCoverCollage = ({ covers, isLight, impulseToken }: { covers: CoverItem[]; isLight: boolean; impulseToken: number }) => {
-  const directions = ["up", "down", "up-slow", "down", "up", "down"] as const;
-  const collageRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (impulseToken === 0 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-
-    const animations = Array.from(
-      collageRef.current?.querySelectorAll<HTMLElement>(".auth-cover-column") ?? [],
-    ).flatMap((column) => column.getAnimations());
-    if (animations.length === 0) return;
-
-    const impulseDuration = 4000;
-    const maximumPlaybackRate = 120;
-    const startedAt = performance.now();
-    let animationFrame = 0;
-
-    const setPlaybackRate = (rate: number) => {
-      animations.forEach((animation) => animation.updatePlaybackRate(rate));
-    };
-
-    const decelerate = (timestamp: number) => {
-      const progress = Math.min(1, (timestamp - startedAt) / impulseDuration);
-      const remainingImpulse = Math.pow(1 - progress, 3);
-      setPlaybackRate(1 + (maximumPlaybackRate - 1) * remainingImpulse);
-
-      if (progress < 1) animationFrame = window.requestAnimationFrame(decelerate);
-      else setPlaybackRate(1);
-    };
-
-    setPlaybackRate(maximumPlaybackRate);
-    animationFrame = window.requestAnimationFrame(decelerate);
-
-    return () => {
-      window.cancelAnimationFrame(animationFrame);
-      setPlaybackRate(1);
-    };
-  }, [impulseToken]);
-
-  return (
-    <div
-      ref={collageRef}
-      className={`auth-collage-shell ${isLight ? "auth-collage-light" : "auth-collage-dark"}`}
-      aria-hidden="true"
-    >
-      <div className="auth-collage-perspective">
-        <div className="auth-collage-grid">
-          {directions.map((direction, index) => (
-            <CoverColumn
-              key={`${direction}-${index}`}
-              covers={makeColumn(covers, index)}
-              direction={direction}
-            />
-          ))}
-        </div>
-      </div>
-      <div className="auth-collage-veil" />
-    </div>
-  );
-};
-
-export const AuthPage = () => {
+export const AuthPage = ({ mode }: { mode?: "login" | "register" } = {}) => {
   const location = useLocation();
   const navigate = useNavigate();
   const { theme } = useTheme();
   const isLight = theme === "light";
-  const isLogin = location.pathname.endsWith("/login");
+  const isLogin = mode ? mode === "login" : location.pathname.endsWith("/login");
   const [socialReturnTo] = useState(() => {
     const query = new URLSearchParams(location.search);
     return readSocialReturn(query.get("social") || query.get("return_provider"));
@@ -355,6 +288,7 @@ export const AuthPage = () => {
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
   const [birthDate, setBirthDate] = useState("");
+  const [birthDateInput, setBirthDateInput] = useState("");
   const [countryCode, setCountryCode] = useState("+51");
   const [phone, setPhone] = useState("");
   const [rememberSession, setRememberSession] = useState(false);
@@ -363,22 +297,23 @@ export const AuthPage = () => {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [remoteCovers, setRemoteCovers] = useState<CoverItem[]>(() => getSharedAuthCovers() ?? []);
-  const [coverImpulseToken, setCoverImpulseToken] = useState(0);
-  const previousAuthView = useRef(isLogin);
+  const wallItems = useMemo<DriftWallItem[]>(
+    () => (remoteCovers.length ? remoteCovers.slice(0, 24) : FALLBACK_COVERS)
+      .map((cover) => ({ image: cover.src, title: cover.title })),
+    [remoteCovers],
+  );
   const birthDatePickerRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!success) return;
-    // Navegación interna: saveAuth ya avisó a la barra y a los servicios con
-    // AUTH_CHANGED_EVENT, así que no hace falta recargar toda la app (con
-    // Google/Discord eso sumaba una segunda carga completa tras los saltos por WordPress).
+
     const timer = window.setTimeout(() => navigate(returnTo, { replace: true }), reducedMotion ? 350 : 850);
     return () => window.clearTimeout(timer);
   }, [success, returnTo, reducedMotion, navigate]);
 
   useEffect(() => {
     const cachedCovers = getSharedAuthCovers();
-    if (cachedCovers) {
+    if (cachedCovers?.length) {
       setRemoteCovers(cachedCovers);
       return;
     }
@@ -389,8 +324,12 @@ export const AuthPage = () => {
       if (!active) return;
 
       const selectedCovers = selectCatalogCovers(mangas);
-      setSharedAuthCovers(selectedCovers);
-      setRemoteCovers(selectedCovers);
+      if (selectedCovers.length) {
+        setSharedAuthCovers(selectedCovers);
+        setRemoteCovers(selectedCovers);
+      }
+    }).catch(() => {
+
     });
 
     return () => {
@@ -399,17 +338,11 @@ export const AuthPage = () => {
   }, []);
 
   useEffect(() => {
-    if (previousAuthView.current === isLogin) return;
-
-    previousAuthView.current = isLogin;
-    setCoverImpulseToken((currentToken) => currentToken + 1);
-  }, [isLogin]);
-
-  useEffect(() => {
     setEmail("");
     setPassword("");
     setUsername("");
     setBirthDate("");
+    setBirthDateInput("");
     setCountryCode("+51");
     setPhone("");
     setRememberSession(false);
@@ -421,8 +354,7 @@ export const AuthPage = () => {
   useDocumentTitle(isLogin ? "Iniciar sesión" : "Crear cuenta");
 
   useEffect(() => {
-    // WordPress devuelve aquí los fallos del proveedor (acceso cancelado, correo sin
-    // verificar, cuenta pendiente) en vez de mostrar su propia página de error.
+
     const query = new URLSearchParams(location.search);
     const code = query.get("social_error");
     if (!code) return;
@@ -448,7 +380,7 @@ export const AuthPage = () => {
       if (!active) return;
       saveAuth(data.token, data.user, true);
       clearSocialReturn();
-      // Discard the temporary OAuth code before loading the next page.
+
       const cleanUrl = new URL(window.location.href);
       ['social', 'return_provider', 'social_code'].forEach((key) => cleanUrl.searchParams.delete(key));
       window.history.replaceState(window.history.state, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
@@ -480,6 +412,10 @@ export const AuthPage = () => {
 
   const handleAuth = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!isLogin && !birthDate) {
+      setError("Escribe una fecha de nacimiento válida en formato dd/mm/aaaa.");
+      return;
+    }
     setLoading(true);
     setError(null);
     setSuccess(null);
@@ -522,37 +458,62 @@ export const AuthPage = () => {
     ? "auth-form-card-light border-black/10 bg-white text-zinc-950"
     : "auth-form-card-dark border-white/10 bg-[#09090c] text-white";
   const inputClass = isLight
-    ? "border-black/15 bg-white text-black placeholder:text-black/40 focus:border-[#FF4D88] focus:bg-white"
-    : "border-white/10 bg-[#111111] text-white placeholder:text-white/40 focus:border-[#FF4D88] focus:bg-[#171717]";
+    ? "border-black/15 bg-white text-black placeholder:text-black/40"
+    : "border-white/10 bg-[#111111] text-white placeholder:text-white/40";
   const fieldIconClass = isLight ? "text-black" : "text-white";
 
   return (
-    <div className={`auth-page auth-google-sans min-h-screen ${isLight ? "auth-page-light" : "auth-page-dark"}`}>
+    <div className={`auth-page auth-reference min-h-screen ${isLight ? "auth-page-light" : "auth-page-dark"}`}>
       <main className="auth-visual-stage relative min-h-screen overflow-hidden">
-        {remoteCovers.length > 0 && <AuthCoverCollage covers={remoteCovers} isLight={isLight} impulseToken={coverImpulseToken} />}
+        <div className="auth-drift-wall" aria-hidden="true">
+            <DriftWall
+              items={wallItems}
+              columns={5}
+              tileWidth={200}
+              tileHeight={132}
+              gap={18}
+              tilt={16}
+              turn={-14}
+              perspective={1200}
+              depth={120}
+              speed={42}
+              direction="up"
+              variance={0.45}
+              parallax={0.6}
+              lift={64}
+              fade={0.6}
+              dim={0.55}
+              overlayColor={isLight ? '#ffffff' : '#000000'}
+              radius={14}
+              roll={0}
+              pauseOnHover={false}
+              grayscale={false}
+              fillWidth
+            />
+        </div>
 
         <section className="auth-form-shell relative z-20 flex min-h-[100svh] items-center justify-center px-5 pb-10 pt-24 sm:px-8 sm:pb-16 sm:pt-28">
           <motion.div
-            initial={{ opacity: 0, y: 18 }}
+            initial={reducedMotion ? false : { opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
             className={`auth-form-card ${isLogin ? "auth-form-card-login" : "auth-form-card-register"} w-full max-w-[390px] rounded-[22px] border p-5 sm:max-w-[430px] sm:rounded-[26px] sm:p-7 ${surfaceClass}`}
           >
             {success ? (
-              <div role="status" aria-label="Sesión iniciada correctamente" className="flex min-h-[400px] items-center justify-center">
+              <div role="status" aria-label={success} className="flex min-h-[400px] items-center justify-center">
                 <svg aria-hidden="true" viewBox="0 0 100 100" className="h-28 w-28 text-[#FF4D88]" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
                   <motion.circle cx="50" cy="50" r="43" initial={{ pathLength: reducedMotion ? 1 : 0, rotate: -90 }} animate={{ pathLength: 1 }} transition={{ duration: reducedMotion ? 0 : 0.4, ease: "easeOut" }} style={{ transformOrigin: '50% 50%' }} />
                   <motion.path d="M29 51 44 65 72 36" initial={{ pathLength: reducedMotion ? 1 : 0, opacity: reducedMotion ? 1 : 0 }} animate={{ pathLength: 1, opacity: 1 }} transition={{ delay: reducedMotion ? 0 : 0.3, duration: reducedMotion ? 0 : 0.3, ease: "easeOut" }} />
                 </svg>
               </div>
             ) : <>
-            <div className="mb-7 text-center sm:mb-8">
+            <div className="auth-heading mb-7 text-center sm:mb-8">
               <h1 className="auth-title-audiowide whitespace-nowrap text-[clamp(1.25rem,4.7vw,1.65rem)] leading-none tracking-normal">
                 {isLogin ? "Bienvenido de nuevo" : "Crea tu cuenta"}
               </h1>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5">
+            <div className="auth-social grid grid-cols-1 gap-2.5">
               {SOCIAL_AUTH.map((social) => (
                 <a
                   key={social.provider}
@@ -564,7 +525,7 @@ export const AuthPage = () => {
                   aria-disabled={loading || !!success}
                   className={`flex min-h-[54px] items-center justify-center gap-2 rounded-[24px] border px-3 py-3 text-center text-[13px] font-semibold tracking-normal transition-colors ${social.className}`}
                 >
-                  <img src={social.icon} alt="" className="h-[18px] w-[18px]" decoding="async" />
+                  <img src={isLogin ? social.icon : social.provider === 'discord' ? registerDiscordIcon : registerGoogleIcon} alt="" className="h-[18px] w-[18px]" decoding="async" />
                   {social.label}
                 </a>
               ))}
@@ -580,9 +541,9 @@ export const AuthPage = () => {
               <div className={`auth-fields-panel space-y-3 rounded-[20px] border p-3.5 sm:space-y-3.5 sm:p-4 ${isLight ? "border-black/10 bg-black/[0.02]" : "border-white/10 bg-black/20"}`}>
                 {!isLogin && (
                   <>
-                    <AuthField label="Nombre de usuario">
+                    <AuthField label="Usuario">
                       <span className="relative block">
-                        <User className={`pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 ${fieldIconClass}`} size={18} />
+                        <AuthUserIcon className={`pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 ${fieldIconClass}`} size={18} />
                         <input
                           value={username}
                           onChange={(event) => setUsername(event.target.value)}
@@ -591,29 +552,58 @@ export const AuthPage = () => {
                           required
                           aria-label="Nombre de usuario"
                           placeholder="Ingresa tu nombre de usuario"
-                          className={`min-h-[50px] w-full rounded-xl border py-3 pl-12 pr-4 text-sm font-normal outline-none transition-all placeholder:text-[13px] focus:shadow-[0_0_0_4px_rgba(255,77,136,0.12)] ${inputClass}`}
+                          className={`min-h-[50px] w-full rounded-xl border py-3 pl-12 pr-4 text-sm font-normal outline-none transition-all placeholder:text-[13px] ${inputClass}`}
                         />
                       </span>
                     </AuthField>
 
+                  </>
+                )}
+
+                <AuthField label="Correo electrónico">
+                  <span className="relative block">
+                    <AuthMailIcon className={`pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 ${fieldIconClass}`} size={16} />
+                    <input
+                      value={email}
+                      onChange={(event) => setEmail(event.target.value)}
+                      type="email"
+                      autoComplete="email"
+                      required
+                      aria-label="Correo electrónico"
+                      placeholder="username@gmail.com"
+                      className={`min-h-[50px] w-full rounded-xl border py-3 pl-12 pr-4 text-sm font-normal outline-none transition-all placeholder:text-[13px] ${inputClass}`}
+                    />
+                  </span>
+                </AuthField>
+
+                {!isLogin && (
+                  <>
                     <AuthField label="Fecha de nacimiento">
                       <span className="relative block">
-                        <Cake className={`pointer-events-none absolute left-4 top-1/2 z-10 -translate-y-1/2 ${fieldIconClass}`} size={18} />
+                        <AuthBirthdayIcon className={`pointer-events-none absolute left-4 top-1/2 z-10 -translate-y-1/2 ${fieldIconClass}`} size={18} />
                         <input
-                          value={formatBirthDate(birthDate)}
+                          value={birthDateInput}
+                          onChange={(event) => {
+                            const nextValue = formatTypedBirthDate(event.target.value);
+                            setBirthDateInput(nextValue);
+                            setBirthDate(parseBirthDate(nextValue));
+                          }}
                           type="text"
-                          inputMode="none"
+                          inputMode="numeric"
                           autoComplete="bday"
                           placeholder="dd/mm/aaaa"
-                          readOnly
+                          maxLength={10}
                           required
                           aria-label="Fecha de nacimiento"
-                          className={`min-h-[50px] w-full cursor-default rounded-xl border py-3 pl-12 pr-12 text-sm font-normal outline-none transition-all placeholder:text-[13px] focus:shadow-[0_0_0_4px_rgba(255,77,136,0.12)] ${inputClass}`}
+                          className={`min-h-[50px] w-full rounded-xl border py-3 pl-12 pr-12 text-sm font-normal outline-none transition-all placeholder:text-[13px] ${inputClass}`}
                         />
                         <input
                           ref={birthDatePickerRef}
                           value={birthDate}
-                          onChange={(event) => setBirthDate(event.target.value)}
+                          onChange={(event) => {
+                            setBirthDate(event.target.value);
+                            setBirthDateInput(formatBirthDate(event.target.value));
+                          }}
                           type="date"
                           min="1900-01-01"
                           max={new Date().toISOString().slice(0, 10)}
@@ -627,19 +617,19 @@ export const AuthPage = () => {
                           aria-label="Abrir calendario de fecha de nacimiento"
                           className={`absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg transition-colors ${isLight ? "text-black/55 hover:bg-black/5 hover:text-black" : "text-white/55 hover:bg-white/10 hover:text-white"}`}
                         >
-                          <CalendarDays size={18} />
+                          <AuthCalendarIcon size={18} />
                         </button>
                       </span>
                     </AuthField>
 
-                    <div className="grid grid-cols-[104px_minmax(0,1fr)] gap-3.5">
+                    <div className="auth-phone-grid grid grid-cols-[104px_minmax(0,1fr)] gap-3.5">
                       <AuthField label="País">
                         <CountryCodeSelect value={countryCode} onChange={setCountryCode} isLight={isLight} />
                       </AuthField>
 
                       <AuthField label="Teléfono">
                         <span className="relative block">
-                          <Phone className={`pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 ${fieldIconClass}`} size={18} />
+                          <AuthPhoneIcon className={`auth-phone-icon pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 ${fieldIconClass}`} size={18} />
                           <input
                             value={phone}
                             onChange={(event) => setPhone(event.target.value)}
@@ -648,8 +638,8 @@ export const AuthPage = () => {
                             autoComplete="tel-national"
                             required
                             aria-label="Teléfono"
-                            placeholder="965 894 123"
-                            className={`min-h-[50px] w-full rounded-xl border py-3 pl-12 pr-4 text-sm font-normal outline-none transition-all placeholder:text-[13px] focus:shadow-[0_0_0_4px_rgba(255,77,136,0.12)] ${inputClass}`}
+                            placeholder={'Tu número'}
+                            className={`auth-phone-number min-h-[50px] w-full rounded-xl border py-3 pl-12 pr-4 text-sm font-normal outline-none transition-all placeholder:text-[13px] ${inputClass}`}
                           />
                         </span>
                       </AuthField>
@@ -657,25 +647,9 @@ export const AuthPage = () => {
                   </>
                 )}
 
-                <AuthField label="Correo electrónico">
-                  <span className="relative block">
-                    <Mail className={`pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 ${fieldIconClass}`} size={18} />
-                    <input
-                      value={email}
-                      onChange={(event) => setEmail(event.target.value)}
-                      type="email"
-                      autoComplete="email"
-                      required
-                      aria-label="Correo electrónico"
-                      placeholder="username@domain.com"
-                      className={`min-h-[50px] w-full rounded-xl border py-3 pl-12 pr-4 text-sm font-normal outline-none transition-all placeholder:text-[13px] focus:shadow-[0_0_0_4px_rgba(255,77,136,0.12)] ${inputClass}`}
-                    />
-                  </span>
-                </AuthField>
-
                 <AuthField label="Contraseña">
                   <span className="relative block">
-                    <Lock className={`pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 ${fieldIconClass}`} size={18} />
+                    <AuthLockIcon className={`pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 ${fieldIconClass}`} />
                     <input
                       value={password}
                       onChange={(event) => setPassword(event.target.value)}
@@ -685,21 +659,22 @@ export const AuthPage = () => {
                       required
                       aria-label="Contraseña"
                       placeholder="Ingresa tu contraseña"
-                      className={`min-h-[50px] w-full rounded-xl border py-3 pl-12 pr-12 text-sm font-normal outline-none transition-all placeholder:text-[13px] focus:shadow-[0_0_0_4px_rgba(255,77,136,0.12)] ${inputClass}`}
+                      className={`min-h-[50px] w-full rounded-xl border py-3 pl-12 pr-12 text-sm font-normal outline-none transition-all placeholder:text-[13px] ${inputClass}`}
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((visible) => !visible)}
                       aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
-                      className={`absolute right-4 top-1/2 -translate-y-1/2 transition-colors hover:text-[#FF4D88] ${fieldIconClass}`}
+                      aria-pressed={showPassword}
+                      className={`auth-password-toggle absolute right-2 top-1/2 -translate-y-1/2 transition-colors hover:text-[#FF4D88] ${fieldIconClass}`}
                     >
-                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                      {showPassword ? <AuthEyeIcon /> : <AuthEyeOffIcon />}
                     </button>
                   </span>
                 </AuthField>
 
                 {isLogin && (
-                  <div className="flex items-center justify-between gap-3 px-1 pt-0.5 text-[10px] sm:text-[11px]">
+                  <div className="auth-remember flex items-center justify-between gap-3 px-1 pt-0.5 text-[10px] sm:text-[11px]">
                     <label className={`flex cursor-pointer items-center gap-2 font-normal ${isLight ? "text-black" : "text-white"}`}>
                       <input
                         type="checkbox"
@@ -707,7 +682,7 @@ export const AuthPage = () => {
                         onChange={(event) => setRememberSession(event.target.checked)}
                         className="auth-remember-checkbox h-3.5 w-3.5 shrink-0 accent-[#FF4D88]"
                       />
-                      Mantener sesión
+                      Recordar
                     </label>
                     <a
                       href={wordpressUrl("wp-login.php?action=lostpassword")}
@@ -720,7 +695,7 @@ export const AuthPage = () => {
               </div>
 
               {error && (
-                <div className="flex gap-2 rounded-2xl border border-red-400/25 bg-red-500/10 px-4 py-3 text-xs font-semibold text-red-500">
+                <div role="alert" className="flex gap-2 rounded-2xl border border-red-400/25 bg-red-500/10 px-4 py-3 text-xs font-semibold text-red-500">
                   <AlertCircle className="shrink-0" size={16} /> {error}
                 </div>
               )}
@@ -735,9 +710,9 @@ export const AuthPage = () => {
               </button>
             </form>
 
-            <div className={`my-4 h-px ${isLight ? "bg-black/10" : "bg-white/10"}`} />
+            <div className={`auth-bottom-divider my-4 h-px ${isLight ? "bg-black/10" : "bg-white/10"}`} />
 
-            <p className={`text-center text-[11px] font-normal tracking-normal sm:text-xs ${isLight ? "text-zinc-600" : "text-zinc-400"}`}>
+            <p className={`auth-switch text-center text-[11px] font-normal tracking-normal sm:text-xs ${isLight ? "text-zinc-600" : "text-zinc-400"}`}>
               {isLogin ? "¿Todavía no tienes cuenta?" : "¿Ya tienes una cuenta?"}{" "}
               <Link
                 to={isLogin ? "/auth/register" : "/auth/login"}
@@ -751,8 +726,6 @@ export const AuthPage = () => {
           </motion.div>
         </section>
       </main>
-
-      <Footer />
     </div>
   );
 };

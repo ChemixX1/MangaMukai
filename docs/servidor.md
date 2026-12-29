@@ -7,19 +7,14 @@ limpieza del 2026-09-06.
 ## Cómo llega el código al servidor
 
 `npm run deploy` compila (`npm run build`) y sube `dist/` por FTPS a la raíz de
-`public_html`. El build fusiona esta carpeta `server/` dentro de `dist/`, así que
-lo que hay aquí se publica tal cual:
+`public_html`. El build empaqueta solo el frontend. Los archivos PHP y
+`.htaccess` de `server/` son copias locales de referencia. WordPress y las reglas
+del servidor se administran desde el hosting.
 
 | En el repo                                   | En el servidor                                   |
 | -------------------------------------------- | ------------------------------------------------ |
 | `dist/index.html`, `dist/assets/*`           | `/index.html`, `/assets/*` (shell React + bundles) |
 | `public/favicon.svg`                         | `/favicon.svg`                                   |
-| `server/.htaccess`                           | `/.htaccess` (rutas React, OAuth, bloqueos)      |
-| `server/backend-patches/*.php`               | `/backend-patches/*.php` (SEO head, sitemaps, redirecciones) |
-| `server/wp-content/mu-plugins/*.php`         | `/wp-content/mu-plugins/*.php`                   |
-| `server/wp-content/plugins/manga-wordpress-storage-fix/` | `/wp-content/plugins/manga-wordpress-storage-fix/` |
-| `server/wp-content/plugins/manga-auth-legacy-fix/` | `/wp-content/plugins/manga-auth-legacy-fix/` (desde 2026-09-06; sobrescribe `/login`, `/register`, `/me`, `/coins`, `/chapters/*` con prioridad 99) |
-| `server/wp-content/plugins/manga-paypal-payments/` | `/wp-content/plugins/manga-paypal-payments/` (desde 2026-09-06; monedas y suscripción por PayPal, y **es quien responde `/me`** con prioridad 100) |
 
 El deploy **sobrescribe y añade, nunca borra**. Por eso los bundles con hash
 antiguos se acumulan en `/assets/` y hay que limpiarlos de vez en cuando (se
@@ -73,9 +68,9 @@ conversations/{a}/{b}, users) en **solo lectura**. Autoriza con la cabecera
 `X-MM-Moderation-Key`, que debe coincidir con la constante `MM_MODERATION_KEY`
 definida en `wp-content/mu-plugins/mangamukai-moderation-key.php`. Ese archivo
 **no está en git**: lo genera la herramienta local en `server/wp-content/mu-plugins/`
-y se publica con `npm run deploy` como cualquier otro PHP de `server/`. Si la
-clave se filtra, se borra el archivo, se vuelve a ejecutar la herramienta y se
-despliega. Lo consume `tools/moderacion-mensajes` (`npm run moderacion`), que
+y se instala directamente en el hosting dentro de `wp-content/mu-plugins/`. Si
+la clave se filtra, se borra el archivo, se vuelve a ejecutar la herramienta y se
+instala la clave nueva en el hosting. Lo consume `tools/moderacion-mensajes` (`npm run moderacion`), que
 corre en el equipo local y no se despliega. Detalles y avisos de privacidad en
 `tools/moderacion-mensajes/README.md`.
 

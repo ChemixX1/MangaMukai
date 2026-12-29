@@ -1,11 +1,15 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { BrowserRouter as Router, Navigate, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Navigate, Routes, Route, useLocation } from 'react-router-dom';
 import { migrateOldDataToWordPress } from './services/migrationService';
 import { GlobalLoader } from './components/common';
+import { NavigationPreload } from './components/common/NavigationPreload';
 import { Navbar } from './components/layout';
 import { SubscriptionModalHost } from './components/modals';
 import { useTheme } from './hooks/useTheme';
 import { applyRouteSeo } from './hooks/useDocumentTitle';
+import { IS_GITHUB_PAGES } from './config/api';
+
+const Router = IS_GITHUB_PAGES ? HashRouter : BrowserRouter;
 
 const Home = lazy(() => import('./pages/Home'));
 const MangaBlackWhite = lazy(() => import('./pages/MangaBlackWhite'));
@@ -44,7 +48,7 @@ const RouteSeo = () => {
   return null;
 };
 
-function AppInner() {
+function AppShell() {
   const { theme } = useTheme();
   const pageColors = theme === 'light' ? 'bg-white text-black' : 'bg-black text-white';
   useEffect(() => {
@@ -52,10 +56,11 @@ function AppInner() {
   }, []);
 
   return (
-    <Router>
+    <>
       <GlobalLoader />
       <ScrollToTop />
       <RouteSeo />
+      <NavigationPreload />
       <Navbar />
       <SubscriptionModalHost />
       <div className={`min-h-screen font-sans transition-colors duration-300 ${pageColors}`}>
@@ -84,12 +89,16 @@ function AppInner() {
           </Routes>
         </Suspense>
       </div>
-    </Router>
+    </>
   );
 }
 
 function App() {
-  return <AppInner />;
+  return (
+    <Router>
+      <AppShell />
+    </Router>
+  );
 }
 
 export default App;

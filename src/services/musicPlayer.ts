@@ -1,16 +1,8 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
-import { AUTH_CHANGED_EVENT, getStoredToken, getStoredUser } from './authService';
+import { AUTH_CHANGED_EVENT, getAuthCacheKey } from './authService';
 import { getMusicTracks, type MusicTrack } from './communityService';
 
-/**
- * Reproductor único de Mukai Music.
- *
- * Toda la web comparte esta instancia: una sola petición a /music, un solo
- * elemento de audio y un solo estado. Así la tarjeta se puede montar en
- * MangaDetail y en el lector sin duplicar peticiones ni pistas sonando a la vez,
- * y el desbloqueo (suscripción activada) se refleja en todas al instante.
- */
 export interface MusicPlayerState {
   tracks: MusicTrack[];
   loading: boolean;
@@ -20,6 +12,8 @@ export interface MusicPlayerState {
   duration: number;
   error: boolean;
   likedIds: number[];
+  volume: number;
+  playlistOpen: boolean;
 }
 
 const initialState: MusicPlayerState = {
@@ -31,6 +25,8 @@ const initialState: MusicPlayerState = {
   duration: 0,
   error: false,
   likedIds: [],
+  volume: 50,
+  playlistOpen: false,
 };
 
 let state: MusicPlayerState = initialState;
@@ -54,14 +50,11 @@ const subscribe = (listener: () => void) => {
 
 const getSnapshot = () => state;
 
-/** Una pista solo suena si la sesión tiene acceso: el backend oculta la url. */
 export const isPlayableTrack = (track: MusicTrack | null | undefined): track is MusicTrack =>
   Boolean(track && track.url && !track.is_locked);
 
-export const getCurrentTrack = (): MusicTrack | null =>
+const getCurrentTrack = (): MusicTrack | null =>
   state.tracks.find((track) => track.id === state.currentId) ?? null;
-
-// --- Audio compartido -------------------------------------------------------
 
 let audio: HTMLAudioElement | null = null;
 let loadedSrc = '';
@@ -70,6 +63,7 @@ const ensureAudio = (): HTMLAudioElement => {
   if (audio) return audio;
 
   audio = new Audio();
+  audio.volume = state.volume / 100;
   audio.preload = 'metadata';
   audio.addEventListener('timeupdate', () => setState({ currentTime: audio?.currentTime ?? 0 }));
   audio.addEventListener('loadedmetadata', () => setState({ duration: audio?.duration ?? 0 }));
@@ -85,7 +79,6 @@ const startPlayback = () => {
   void element.play().catch(() => setState({ error: true, isPlaying: false }));
 };
 
-/** Apunta el audio compartido a la pista indicada (y opcionalmente la lanza). */
 const syncSource = (track: MusicTrack | null, autoplay: boolean) => {
   const url = isPlayableTrack(track) ? track.url : '';
 
@@ -111,64 +104,68 @@ const syncSource = (track: MusicTrack | null, autoplay: boolean) => {
   if (autoplay) startPlayback();
 };
 
-// --- Biblioteca -------------------------------------------------------------
+const authSignature = getAuthCacheKey;
 
-/** Token + estado premium: si cambia, la lista se vuelve a pedir. */
-const authSignature = () => {
-  const user = getStoredUser();
-  return `${getStoredToken() ?? ''}|${user?.isPremium || user?.is_premium ? 1 : 0}`;
-};
-
-let inflight: Promise<void> | null = null;
+let inflight: { signature: string; promise: Promise<void> } | null = null;
 let loadedSignature: string | null = null;
 
 const applyTracks = (tracks: MusicTrack[]) => {
-  const current = tracks.find((track) => track.id === state.currentId) ?? tracks[0] ?? null;
+  const current = tracks.find((track) => track.id === state.currentId && isPlayableTrack(track))
+    ?? tracks.find(isPlayableTrack)
+    ?? tracks[0]
+    ?? null;
   const wasPlaying = state.isPlaying;
 
   setState({ tracks, loading: false, currentId: current?.id ?? null });
-  // Si la suscripción acaba de activarse, la pista ya trae url y arranca sola.
+
   syncSource(current, wasPlaying && isPlayableTrack(current));
 };
 
 const fetchLibrary = (): Promise<void> => {
   const signature = authSignature();
+  if (loadedSignature !== null && loadedSignature !== signature) {
+    // A different account cannot inherit the previous account's playable URLs.
+    syncSource(null, false);
+    loadedSignature = null;
+    setState({ tracks: [], currentId: null, likedIds: [], playlistOpen: false });
+  }
   if (!state.tracks.length) setState({ loading: true });
 
-  inflight = getMusicTracks()
+  const request = getMusicTracks()
     .then((tracks) => {
+      if (authSignature() !== signature || inflight?.promise !== request) return;
       loadedSignature = signature;
       applyTracks(tracks);
     })
     .catch(() => {
-      setState({ loading: false });
+      if (authSignature() === signature && inflight?.promise === request) setState({ loading: false });
     })
     .finally(() => {
-      inflight = null;
+      if (inflight?.promise === request) inflight = null;
     });
 
-  return inflight;
+  inflight = { signature, promise: request };
+  return request;
 };
 
-/** Carga la lista una sola vez por sesión/estado de cuenta. */
 export const ensureMusicLibrary = (): Promise<void> => {
-  if (inflight) return inflight;
-  if (loadedSignature === authSignature()) return Promise.resolve();
+  const signature = authSignature();
+  if (inflight?.signature === signature) return inflight.promise;
+  if (loadedSignature === signature) return Promise.resolve();
   return fetchLibrary();
 };
 
-/** Fuerza la recarga: se usa al volver de un pago o al activar la suscripción. */
-export const refreshMusicLibrary = (): Promise<void> => (inflight ? inflight : fetchLibrary());
+export const refreshMusicLibrary = (): Promise<void> =>
+  inflight?.signature === authSignature() ? inflight.promise : fetchLibrary();
 
 if (typeof window !== 'undefined') {
-  // Iniciar/cerrar sesión o activar el premium cambia la firma: se repite la
-  // consulta para que el candado se abra (o se cierre) sin recargar la página.
+
   window.addEventListener(AUTH_CHANGED_EVENT, () => {
-    if (loadedSignature !== null && loadedSignature !== authSignature()) void fetchLibrary();
+    if (loadedSignature !== null || inflight) void ensureMusicLibrary();
   });
 }
 
-// --- Acciones ---------------------------------------------------------------
+export const setMusicPlaylistOpen = (open: boolean) => setState({ playlistOpen: open });
 
 export const selectTrack = (id: number, autoplay = true) => {
   const track = state.tracks.find((item) => item.id === id) ?? null;
@@ -189,7 +186,8 @@ export const togglePlay = () => {
 };
 
 const step = (offset: number, autoplay: boolean) => {
-  const { tracks, currentId } = state;
+  const { currentId } = state;
+  const tracks = state.tracks.filter(isPlayableTrack);
   if (tracks.length === 0) return;
   const index = tracks.findIndex((track) => track.id === currentId);
   const next = tracks[(index + offset + tracks.length) % tracks.length];
@@ -199,11 +197,19 @@ const step = (offset: number, autoplay: boolean) => {
 export const playNext = (autoplay = true) => step(1, autoplay);
 export const playPrev = (autoplay = true) => step(-1, autoplay);
 
+export const setVolume = (value: number) => {
+  if (!Number.isFinite(value)) return;
+  const volume = Math.min(100, Math.max(0, value));
+  if (audio) audio.volume = volume / 100;
+  setState({ volume });
+};
+
 export const seekTo = (seconds: number) => {
   const element = ensureAudio();
-  if (!Number.isFinite(seconds) || !loadedSrc) return;
-  element.currentTime = seconds;
-  setState({ currentTime: seconds });
+  if (!Number.isFinite(seconds) || !loadedSrc || !Number.isFinite(element.duration)) return;
+  const time = Math.min(element.duration, Math.max(0, seconds));
+  element.currentTime = time;
+  setState({ currentTime: time });
 };
 
 export const toggleLike = (id: number) => {
@@ -212,8 +218,6 @@ export const toggleLike = (id: number) => {
     : [...state.likedIds, id];
   setState({ likedIds });
 };
-
-// --- Hook -------------------------------------------------------------------
 
 export const useMusicPlayer = (): MusicPlayerState => {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

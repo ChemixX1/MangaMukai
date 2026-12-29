@@ -1,37 +1,27 @@
+import { buildMangaRecommendations } from '../utils/mangaRecommendations';
+import { SaveButton } from '../components/ui/SaveButton';
+import { GooeySelector } from '../components/ui/GooeySelector';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
-import {
-  ArrowDown,
-  ArrowUp,
-  Bookmark,
-  BookMarked,
-  BookOpen,
-  BookType,
-  Building2,
-  CalendarDays,
-  ChevronDown,
-  Heart,
-  List,
-  Loader2,
-  MessageSquareText,
-  MonitorPlay,
-  Palette,
-  Search,
-  Users,
-} from 'lucide-react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import { BookOpen, ChevronDown } from 'lucide-react';
 
 import {
   getChaptersBySeries,
   getMangaById,
+  getCachedSeriesChapterCount,
+  peekKnownManga,
+  peekRelatedMangas,
+  peekKnownMangas,
+  peekSeriesChapters,
   getRelatedMangas,
   getUltimosCapitulos,
-  trackChapterView,
   type RelatedManga,
   type SeriesChapter,
 } from '../services/mangaService';
 import {
   getInteractions,
+  peekInteractions,
   toggleMangaLike,
 } from '../services/interactionsService';
 import { seedSavedMangas, toggleSavedManga } from '../services/savedMangas';
@@ -43,15 +33,60 @@ import {
   refreshUser,
 } from '../services/authService';
 import type { MangaCapitulo } from '../types/manga';
-import { ChapterList, MangaComments, MangaMusicCard, MangaRecommendationSidebar } from '../components/manga';
+import { ChapterList, MangaComments, MangaMusicCard } from '../components/manga';
+import { MangaRecommendations } from '../components/manga/MangaRecommendations';
+import { MobileMangaDetail } from '../components/manga/mobile/MobileMangaDetail';
+import HoloCard from '../components/manga/HoloCard';
+import {
+  PaletteIcon,
+  PlatformIcon,
+  PublishedIcon,
+  SearchIcon,
+  SortDownIcon,
+  SortUpIcon,
+  StudioIcon,
+  TypeIcon,
+  ChaptersTabIcon,
+  SynopsisTabIcon,
+  CommentsTabIcon,
+} from '../components/manga/designIcons';
+import { MANGA_REACTIONS, ReactionButton, ReactionRingGradient, createReactionCounts, type MangaReactionId } from '../components/manga/reactions';
+import { useIsMobileViewport } from '../hooks/useIsMobileViewport';
 import { MangaDetailClock } from '../components/common';
-import { Footer } from '../components/layout';
-import { FOOTER_SOCIALS } from '../components/layout/Footer';
+import { Footer } from '../components/layout/Footer';
+import '../styles/manga-detail.css';
 import { useTheme } from '../hooks/useTheme';
+import { toTitleCase } from '../utils/titleCase';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { collectionBadge } from '../utils/womenBlackWhite';
-import { finishGlobalLoading, startGlobalLoading, updateGlobalLoading } from '../utils/globalLoading';
-import { preloadImages } from '../utils/preloadImages';
+import { whenIdle } from '../utils/whenIdle';
+import { getBackgroundPolicy } from '../utils/backgroundTasks';
+import { mangaReaderSession } from '../services/readerPrefetchSession';
+import { peekPreparedMangaDetail } from '../services/homeNavigationPrefetch';
+import { createChapterMetadata } from '../services/chapterMetadata';
+import { getKnownMangaTitle, rememberVisitedMangaTitle } from '../services/mangaTitles';
+import { ensureMusicLibrary } from '../services/musicPlayer';
+import { MangaCommunityLinks } from '../components/manga/MangaCommunityLinks';
+import { MangaSeasonSelector } from '../components/manga/MangaSeasonSelector';
+import { MangaSeriesLikeButton } from '../components/manga/MangaSeriesLikeButton';
+import { MangaDetailSocials } from '../components/manga/MangaDetailSocials';
+import { DetailViewsIcon } from '../components/manga/referenceIcons';
+import { hasKnownChapters, knownFirstChapterId, mangaDetailAccent } from '../utils/mangaDetailState';
+
+const initialDetail = (id: string) => {
+  const prepared = peekPreparedMangaDetail(id);
+  const known = prepared?.manga ?? peekKnownManga(id);
+  if (!known) return undefined;
+  const manga = { ...known, chapterCount: known.chapterCount ?? getCachedSeriesChapterCount(known.eroSeri || known.id) ?? undefined };
+  const seriesId = manga.eroSeri || manga.id;
+  const related = prepared?.related ?? buildMangaRecommendations(manga, peekKnownMangas(), peekRelatedMangas(seriesId) ?? []);
+  return {
+    ...prepared, manga,
+    chapters: prepared?.chapters ?? peekSeriesChapters(seriesId),
+    related: related.length ? related : prepared?.related,
+    interactions: peekInteractions(String(manga.id)),
+  };
+};
 
 const formatCompactNumber = (value: number) => new Intl.NumberFormat('es-PE', {
   notation: value >= 1000 ? 'compact' : 'standard',
@@ -65,7 +100,7 @@ const formatDate = (value?: string, fallback = 'N/A') => {
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat('es-PE', {
     day: '2-digit',
-    month: 'short',
+    month: '2-digit',
     year: 'numeric',
   }).format(date);
 };
@@ -79,70 +114,75 @@ const cleanSynopsis = (title: string, synopsis?: string) => {
   return trimmed;
 };
 
-const toTitleCase = (value: string) => value
-  .toLocaleLowerCase('es')
-  .replace(/(^|[\s\-\u2013\u2014/([{\u00bf\u00a1'\u2019])\p{L}/gu, (match) => match.toLocaleUpperCase('es'));
+const typeDotColor = (type = '') => {
+  const normalized = type.toLocaleLowerCase('es');
+  if (normalized.includes('manhua')) return '#22C55E';
+  if (normalized.includes('manhwa')) return '#B000AD';
+  if (normalized.includes('comic')) return '#38BDF8';
+  return 'var(--detail-magenta, #FF008C)';
+};
 
-const MANGA_REACTIONS = [
-  { id: 'like', symbol: '👍', label: 'Me gusta' },
-  { id: 'love', symbol: '❤️', label: 'Me encanta' },
-  { id: 'haha', symbol: '😂', label: 'Me divierte' },
-  { id: 'wow', symbol: '😮', label: 'Me asombra' },
-  { id: 'sad', symbol: '😢', label: 'Me entristece' },
-  { id: 'angry', symbol: '😡', label: 'Me enoja' },
-] as const;
+const MetaRow = ({ icon, label, value, dotColor }: { icon: ReactNode; label: string; value: string; dotColor?: string }) => (
+  <div className="flex min-h-[37px] items-center gap-2.5 text-ink">
+    <span className="flex w-[26px] shrink-0 items-center justify-center">{icon}</span>
+    <span className="shrink-0 font-montserrat text-base font-extrabold leading-4 tracking-tight">{label}</span>
+    <span className="ml-auto inline-flex min-w-0 items-center gap-2 text-right font-montserrat text-base font-normal leading-4 tracking-tight">
+      {dotColor && <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 animate-dot-blink rounded-full motion-reduce:animate-none" style={{ backgroundColor: dotColor }} />}
+      <span className="truncate">{value || 'N/A'}</span>
+    </span>
+  </div>
+);
 
-type MangaReactionId = (typeof MANGA_REACTIONS)[number]['id'];
+const BADGE = 'manga-detail-badge';
 
-const createReactionCounts = (): Record<MangaReactionId, number> => Object.fromEntries(
-  MANGA_REACTIONS.map(({ id }) => [id, 0]),
-) as Record<MangaReactionId, number>;
-
-function SidebarMetaRow({ icon, label, value, isLight, valueDotColor }: { icon: ReactNode; label: string; value: string; isLight: boolean; valueDotColor?: string }) {
-  return (
-    <div className="google-sans-library flex min-h-[35px] min-w-0 items-center gap-1.5 sm:min-h-[40px] sm:gap-2 sm:py-0.5">
-      <span className={`shrink-0 [&>svg]:h-[23px] [&>svg]:w-[23px] sm:[&>svg]:h-6 sm:[&>svg]:w-6 ${isLight ? 'text-black' : 'text-white'}`}>{icon}</span>
-      <span className={`shrink-0 text-[15px] font-bold sm:text-[16px] ${isLight ? 'text-black' : 'text-white'}`}>{label}</span>
-      <span className={`ml-auto inline-flex max-w-[64%] items-center justify-end gap-1.5 overflow-visible text-right text-[15px] font-normal sm:text-[16px] ${isLight ? 'text-black/75' : 'text-white/75'}`}>
-        {valueDotColor && <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true"><span className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-55" style={{ backgroundColor: valueDotColor }} /><span className="relative inline-flex h-2.5 w-2.5 rounded-full" style={{ backgroundColor: valueDotColor, boxShadow: `0 0 12px ${valueDotColor}` }} /></span>}
-        <span className="truncate">{value || 'N/A'}</span>
-      </span>
-    </div>
-  );
-}
+const tabClass = (active = false) => `manga-detail-tab ${active ? 'is-active' : ''}`;
 
 export const MangaDetail = () => {
   const { id } = useParams<{ id: string }>();
+  return <div className="manga-detail-reference"><MangaDetailContent key={id} /></div>;
+};
+
+const MangaDetailContent = () => {
+  const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const { theme } = useTheme();
   const isLightMode = theme === 'light';
-  const [isDesktopMusicPlacement, setIsDesktopMusicPlacement] = useState(() => (
-    typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches
-  ));
+  const isMobile = useIsMobileViewport();
 
-  const [manga, setManga] = useState<MangaCapitulo | null>(null);
-  const [chapters, setChapters] = useState<SeriesChapter[]>([]);
-  const [related, setRelated] = useState<RelatedManga[]>([]);
-  const [initialComments, setInitialComments] = useState<MangaComment[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [prepared] = useState(() => id ? initialDetail(id) : undefined);
+  const [manga, setManga] = useState<MangaCapitulo | null>(() => prepared?.manga ?? null);
+  const [chapters, setChapters] = useState<SeriesChapter[]>(() => prepared?.chapters ?? []);
+  const [related, setRelated] = useState<RelatedManga[]>(() => prepared?.related ?? []);
+  const [initialComments, setInitialComments] = useState<MangaComment[]>(() => prepared?.comments ?? []);
+  const [loading, setLoading] = useState(!prepared);
+  const [chaptersLoading, setChaptersLoading] = useState(!prepared?.chapters);
+  const [commentsLoading, setCommentsLoading] = useState(!prepared?.comments);
+  const [relatedLoading, setRelatedLoading] = useState(!prepared?.related);
+  const [secondaryReady, setSecondaryReady] = useState(!!prepared);
+  const [commentsError, setCommentsError] = useState('');
+  const [chaptersError, setChaptersError] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
   const [synopsisHasOverflow, setSynopsisHasOverflow] = useState(false);
-  const [activeContent, setActiveContent] = useState<'chapters' | 'synopsis'>('chapters');
+  const [activeContent, setActiveContent] = useState<'chapters' | 'synopsis' | 'comments'>(() => location.hash === '#comentarios' ? 'comments' : 'chapters');
+  const [tabIndex, setTabIndex] = useState(() => location.hash === '#comentarios' ? 2 : 0);
   const [chapterSearch, setChapterSearch] = useState('');
   const [chapterSortOrder, setChapterSortOrder] = useState<'asc' | 'desc'>('desc');
   const [selectedReaction, setSelectedReaction] = useState<MangaReactionId | null>(null);
   const [reactionCounts, setReactionCounts] = useState<Record<MangaReactionId, number>>(createReactionCounts);
-  // Solo la ultima peticion de reaccion puede reconciliar el estado optimista.
+
   const reactionSequence = useRef(0);
   const [reactionError, setReactionError] = useState('');
+
+  const [tracingReaction, setTracingReaction] = useState<MangaReactionId | null>(null);
 
   useEffect(() => {
     if (!manga?.id) return;
     let active = true;
     setReactionError('');
     void getEntityReactions('manga', manga.id).then(result => {
-      if (!active) return;
+      if (!active || reactionSequence.current) return;
       setReactionCounts({ ...createReactionCounts(), ...result.reactions });
       setSelectedReaction((result.my_reaction || null) as MangaReactionId | null);
     }).catch(() => { if (active) setReactionError('No se pudieron cargar las reacciones.'); });
@@ -153,29 +193,37 @@ export const MangaDetail = () => {
   const [userCoins, setUserCoins] = useState(0);
   const [userInfo, setUserInfo] = useState<{ id: string; username: string }>({ id: '', username: '' });
 
-  useEffect(() => {
-    const desktopMedia = window.matchMedia('(min-width: 1024px)');
-    const updateMusicPlacement = (event: MediaQueryListEvent | MediaQueryList) => {
-      setIsDesktopMusicPlacement(event.matches);
-    };
-
-    updateMusicPlacement(desktopMedia);
-    desktopMedia.addEventListener('change', updateMusicPlacement);
-    return () => desktopMedia.removeEventListener('change', updateMusicPlacement);
-  }, []);
-  const [isBookmarked, setIsBookmarked] = useState(false);
-  const [isLiked, setIsLiked] = useState(false);
+  const [isBookmarked, setIsBookmarked] = useState(() => prepared?.interactions?.bookmarks.some(item => String(item) === id) ?? false);
+  const [isLiked, setIsLiked] = useState(() => prepared?.interactions?.likes.some(item => String(item) === id) ?? false);
   const [interactionBusy, setInteractionBusy] = useState<'bookmark' | 'like' | ''>('');
-  const [engagement, setEngagement] = useState({ online: 0, bookmarks: 0, likes: 0 });
-  const [activeEngagementIndex, setActiveEngagementIndex] = useState(0);
+  const [engagement, setEngagement] = useState(() => ({
+    online: Number(prepared?.interactions?.online_readers || 0),
+    bookmarks: Number(prepared?.interactions?.manga_bookmarks || 0),
+    likes: Number(prepared?.interactions?.manga_likes || 0),
+  }));
   const synopsisRef = useRef<HTMLParagraphElement>(null);
+  const coverColumnRef = useRef<HTMLElement>(null);
+  const sidebarRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setActiveEngagementIndex((current) => (current + 1) % 3);
-    }, 3600);
-    return () => window.clearTimeout(timer);
-  }, [activeEngagementIndex]);
+    if (loading || location.hash !== '#comentarios') return;
+    const frame = requestAnimationFrame(() => document.getElementById('comentarios')?.scrollIntoView());
+    return () => cancelAnimationFrame(frame);
+  }, [loading, location.hash]);
+
+  useLayoutEffect(() => {
+    const coverColumn = coverColumnRef.current;
+    const sidebar = sidebarRef.current;
+    if (loading || isMobile || !coverColumn || !sidebar) return;
+
+    const alignSidebar = () => {
+      sidebar.style.setProperty('--manga-sidebar-height', `${coverColumn.getBoundingClientRect().height}px`);
+    };
+    alignSidebar();
+    const observer = new ResizeObserver(alignSidebar);
+    observer.observe(coverColumn, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [loading, isMobile, manga?.id]);
 
   useEffect(() => {
     setSynopsisExpanded(false);
@@ -227,12 +275,12 @@ export const MangaDetail = () => {
     setPurchasedIds(unlocked);
   }, []);
 
-  const loadInteractions = useCallback(async (mangaId: string) => {
+  const loadInteractions = useCallback(async (mangaId: string, isActive: () => boolean) => {
     const interactions = await getInteractions(mangaId);
-    if (!interactions) return;
+    if (!interactions || !isActive()) return;
 
     setIsBookmarked(interactions.bookmarks?.some((item) => String(item) === mangaId) || false);
-    // La lista completa ya viene en la respuesta: se comparte con los botones "Guardar" del resto de la web.
+
     seedSavedMangas(interactions.bookmarks ?? []);
     setIsLiked(interactions.likes?.some((item) => String(item) === mangaId) || false);
     setEngagement({
@@ -246,87 +294,110 @@ export const MangaDetail = () => {
     loadUser();
   }, [loadUser]);
 
-  // El servidor ya envía este head; aquí solo se mantiene al navegar dentro de la SPA.
+  const seoManga = manga && String(manga.id) === id ? manga : null;
+  useEffect(() => {
+    if (id && seoManga?.titulo) rememberVisitedMangaTitle(id, seoManga.titulo);
+  }, [id, seoManga?.titulo]);
+
   useDocumentTitle(
-    manga?.titulo,
-    manga
-      ? `${cleanSynopsis(manga.titulo, manga.descripcion).replace(/\s+/g, ' ').slice(0, 200) || `Lee ${manga.titulo} online en español`} · MangaMukai`
+    seoManga?.titulo || (id ? getKnownMangaTitle(id) : undefined),
+    seoManga
+      ? `Lee ${seoManga.titulo} en español en MangaMukai. ${cleanSynopsis(seoManga.titulo, seoManga.descripcion).replace(/\s+/g, ' ') || 'Consulta su sinopsis y todos los capítulos disponibles.'}`.slice(0, 200)
       : undefined,
   );
 
   useEffect(() => {
     if (!id) return;
     let active = true;
-    const loadingScope = `manga-detail:${id}`;
-    startGlobalLoading(10, loadingScope);
-    setLoading(true);
-    setError(null);
-    setManga(null);
-    setChapters([]);
-    setRelated([]);
-    setInitialComments([]);
-    setSynopsisExpanded(false);
-    setActiveContent('chapters');
-    setChapterSearch('');
-    setChapterSortOrder('desc');
-    setSelectedReaction(null);
-    setReactionCounts(createReactionCounts());
-    setEngagement({ online: 0, bookmarks: 0, likes: 0 });
+    const initial = prepared;
+    let cancelSecondary = () => {};
+    const commentsController = new AbortController();
 
+    const loadSections = async (mangaData: MangaCapitulo) => {
+      const mangaPostId = mangaData.eroSeri || mangaData.id;
+      setSecondaryReady(true);
+      const cachedChapters = peekSeriesChapters(mangaPostId) ?? initial?.chapters;
+      const chaptersRequest = (cachedChapters !== undefined ? Promise.resolve(cachedChapters) : getChaptersBySeries(mangaPostId, { throwOnError: true })).then(data => {
+        if (active) {
+          mangaReaderSession(id, String(mangaPostId), data);
+          setChapters(data);
+        }
+      }).catch(() => { if (active) setChaptersError('No se pudieron cargar los capítulos.'); })
+        .finally(() => { if (active) setChaptersLoading(false); });
+      if (initial?.related?.length) {
+        setRelatedLoading(false);
+      }
+      const preparedRelated = peekPreparedMangaDetail(id, 60_000)?.related;
+      if (preparedRelated) {
+        setRelated(preparedRelated);
+        setRelatedLoading(false);
+      } else {
+        let catalog = peekKnownMangas();
+        let recommendations = peekRelatedMangas(mangaPostId) ?? [];
+        const needsCatalog = !catalog.length || mangaData.totalViews === undefined;
+        let pendingSources = needsCatalog ? 2 : 1;
+        const updateRelated = () => {
+          if (!active) return;
+          const items = buildMangaRecommendations(mangaData, catalog, recommendations);
+          if (items.length) {
+            setRelated(items);
+            setRelatedLoading(false);
+          } else if (pendingSources === 0) setRelatedLoading(false);
+        };
+        updateRelated();
+        // Show whichever source arrives first; the full catalog must not hold the sidebar.
+        void getRelatedMangas(mangaPostId, 18).then(data => {
+          recommendations = data;
+        }).catch(() => {}).finally(() => { pendingSources--; updateRelated(); });
+        if (needsCatalog) void getUltimosCapitulos().then(data => {
+          if (data.length) catalog = data;
+          if (!active) return;
+          const catalogManga = catalog.find(item => String(item.eroSeri || item.id) === String(mangaPostId));
+          if (catalogManga) {
+            setManga(current => current && String(current.id) === String(mangaData.id)
+              ? { ...current, totalViews: catalogManga.totalViews ?? current.totalViews, chapterCount: catalogManga.chapterCount ?? current.chapterCount }
+              : current);
+          }
+        }).catch(() => {}).finally(() => { pendingSources--; updateRelated(); });
+      }
+      await chaptersRequest;
+      if (!active || initial?.comments) return;
+      cancelSecondary = whenIdle(() => {
+        if (!active) return;
+        void getMangaComments(String(mangaData.id), undefined, commentsController.signal, { throwOnError: true }).then(data => {
+          if (active) setInitialComments(data);
+        }).catch(() => { if (active) setCommentsError('No se pudieron cargar los comentarios.'); })
+          .finally(() => { if (active) setCommentsLoading(false); });
+      }, 250);
+    };
+
+    // The series and account requests do not depend on a refreshed synopsis.
+    if (initial) void loadSections(initial.manga);
+    void loadInteractions(String(initial?.manga.id ?? id), () => active).catch(() => {});
     const fetchData = async () => {
       try {
-        const mangaData = await getMangaById(id);
+        const fresh = peekPreparedMangaDetail(id, 60_000);
+        const mangaData = fresh?.manga ?? await getMangaById(id);
         if (!active) return;
         if (!mangaData) {
-          setError('Manga no encontrado.');
+          if (!initial) setError('Manga no encontrado.');
           setLoading(false);
-          finishGlobalLoading(loadingScope);
           return;
         }
-
-        setManga(mangaData);
-        updateGlobalLoading(36);
-        const mangaPostId = mangaData.eroSeri || mangaData.id;
-
-        const [chapterData, relatedData, commentData] = await Promise.all([
-          getChaptersBySeries(mangaPostId),
-          getRelatedMangas(mangaPostId, 18),
-          getMangaComments(String(mangaData.id)),
-          loadInteractions(String(mangaData.id)),
-        ]);
-        if (!active) return;
-        updateGlobalLoading(74);
-        await preloadImages([
-          mangaData.portada,
-          ...relatedData.slice(0, 10).map((item) => item.portada),
-        ]);
-        if (!active) return;
-        setChapters(chapterData);
-        setRelated(relatedData);
-        setInitialComments(commentData);
+        setManga(current => ({
+          ...mangaData,
+          totalViews: mangaData.totalViews ?? current?.totalViews ?? initial?.manga.totalViews,
+          firstChapterId: mangaData.firstChapterId ?? initial?.manga.firstChapterId,
+          chapterCount: mangaData.chapterCount ?? initial?.manga.chapterCount,
+        }));
         setLoading(false);
-        finishGlobalLoading(loadingScope);
-
-        void getUltimosCapitulos().then((catalog) => {
-          if (!active || catalog.length === 0) return;
-          const countByMangaId = new Map(catalog.map((catalogManga) => {
-            const chapterCount = catalogManga.capitulosRecientes.reduce((highest, chapter) => {
-              const chapterNumber = Number.parseFloat(String(chapter.numero).replace(',', '.'));
-              return Number.isFinite(chapterNumber) ? Math.max(highest, Math.ceil(chapterNumber)) : highest;
-            }, 0);
-            return [String(catalogManga.id), chapterCount] as const;
-          }));
-          setRelated((current) => current.map((relatedManga) => ({
-            ...relatedManga,
-            chapterCount: countByMangaId.get(String(relatedManga.id)) ?? 0,
-          })));
-        });
+        if (!initial) void loadSections(mangaData);
+        void ensureMusicLibrary();
       } catch (requestError) {
         console.error('Error MangaDetail:', requestError);
         if (active) {
-          setError('No se pudo cargar el manga.');
+          if (!initial) setError('No se pudo cargar el manga.');
           setLoading(false);
-          finishGlobalLoading(loadingScope);
         }
       }
     };
@@ -334,11 +405,45 @@ export const MangaDetail = () => {
     void fetchData();
     return () => {
       active = false;
-      finishGlobalLoading(loadingScope);
+      cancelSecondary();
+      commentsController.abort();
     };
-  }, [id, loadInteractions]);
+  }, [id, loadInteractions, prepared]);
 
-  const firstChapter = useMemo(() => [...chapters].sort((a, b) => a.chapter_number - b.chapter_number)[0], [chapters]);
+  const chaptersPending = chaptersLoading || !!chaptersError;
+  const firstChapterId = knownFirstChapterId(manga, chaptersPending ? undefined : chapters);
+  const hasFirstChapter = Boolean(firstChapterId || (chaptersPending && hasKnownChapters(manga)));
+  const detailAccent = mangaDetailAccent(manga, location.state?.mangaAccent);
+  const readingFirst = useRef(false);
+  const currentMangaId = useRef(id);
+  useLayoutEffect(() => { currentMangaId.current = id; readingFirst.current = false; }, [id]);
+  useEffect(() => () => { currentMangaId.current = undefined; }, []);
+  useEffect(() => {
+    if (!id || !manga || loading || chaptersLoading || commentsLoading || relatedLoading || !chapters.length) return;
+    const session = mangaReaderSession(id, String(manga.eroSeri || manga.id), chapters);
+    const warm = () => session.warmAround([...chapters].sort((a, b) => a.chapter_number - b.chapter_number), '', purchasedIds);
+    const cancel = whenIdle(warm);
+    const visibility = () => { if (document.hidden) session.pause(); else warm(); };
+    const connection = (navigator as Navigator & { connection?: Partial<EventTarget> }).connection;
+    let canSpeculate = getBackgroundPolicy().allowSpeculation;
+    const network = () => {
+      const allowed = getBackgroundPolicy().allowSpeculation;
+      const recovered = allowed && !canSpeculate;
+      canSpeculate = allowed;
+      if (recovered && !document.hidden) warm();
+    };
+    window.addEventListener('online', network);
+    window.addEventListener('offline', network);
+    connection?.addEventListener?.('change', network);
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      cancel(); session.pause();
+      window.removeEventListener('online', network);
+      window.removeEventListener('offline', network);
+      connection?.removeEventListener?.('change', network);
+      document.removeEventListener('visibilitychange', visibility);
+    };
+  }, [id, manga, loading, chaptersLoading, commentsLoading, relatedLoading, chapters, purchasedIds]);
   const filteredChapters = useMemo(() => {
     const query = chapterSearch.trim().toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     if (!query) return chapters;
@@ -354,17 +459,31 @@ export const MangaDetail = () => {
     });
   };
 
-  const handleReadFirst = () => {
-    if (!manga || !firstChapter) return;
-    void trackChapterView(firstChapter.id, manga.id);
-    navigate(`/read/${firstChapter.id}`);
+  const handleReadFirst = async () => {
+    if (!manga || !hasFirstChapter || readingFirst.current) return;
+    readingFirst.current = true;
+    try {
+      const chapterId = firstChapterId ?? knownFirstChapterId(manga, await getChaptersBySeries(manga.eroSeri || manga.id, { throwOnError: true }));
+      if (currentMangaId.current !== id) return;
+      if (!chapterId) {
+        setChaptersError('No se pudo abrir el primer capítulo. Inténtalo de nuevo.');
+        return;
+      }
+      const chapter = chapters.find(item => item.id === chapterId);
+      const readerChapter = createChapterMetadata(chapterId, manga.eroSeri || manga.id, chapter?.chapter_number, chapter?.title);
+      navigate(`/read/${chapterId}`, { state: { readerChapter } });
+    } catch {
+      if (currentMangaId.current === id) setChaptersError('No se pudo abrir el primer capítulo. Inténtalo de nuevo.');
+    } finally {
+      readingFirst.current = false;
+    }
   };
 
   const handleBookmark = async () => {
-    if (!manga || interactionBusy) return;
+    if (!manga || interactionBusy) return false;
     if (!getStoredToken()) {
       goToLogin();
-      return;
+      return false;
     }
 
     setInteractionBusy('bookmark');
@@ -374,6 +493,7 @@ export const MangaDetail = () => {
       setEngagement((current) => ({ ...current, bookmarks: outcome.total }));
     }
     setInteractionBusy('');
+    return outcome.status === 'ok';
   };
 
   const handleLike = async () => {
@@ -382,24 +502,28 @@ export const MangaDetail = () => {
       goToLogin();
       return;
     }
-
     setInteractionBusy('like');
-    const result = await toggleMangaLike(String(manga.id));
-    if (result) {
-      setIsLiked(result.action === 'added');
-      setEngagement((current) => ({ ...current, likes: result.total }));
+    try {
+      const result = await toggleMangaLike(String(manga.id));
+      if (result) {
+        setIsLiked(result.action === 'added');
+        setEngagement(current => ({ ...current, likes: result.total }));
+      }
+    } finally {
+      setInteractionBusy('');
     }
-    setInteractionBusy('');
   };
 
   const handlePurchaseSuccess = useCallback(() => {
     void loadUser();
   }, [loadUser]);
 
-  // Optimista: el contador y el resaltado cambian en el mismo clic; la red solo confirma o revierte.
   const handleReaction = (reactionId: MangaReactionId) => {
     if (!manga) return;
-    if (!getStoredToken()) { navigate('/auth/login', { state: { returnTo: `/manga/${manga.id}` } }); return; }
+    if (!getStoredToken()) {
+      goToLogin();
+      return;
+    }
 
     const previousSelection = selectedReaction;
     const previousCounts = reactionCounts;
@@ -413,6 +537,7 @@ export const MangaDetail = () => {
     setReactionError('');
     setSelectedReaction(nextSelection);
     setReactionCounts(optimistic);
+
 
     void setEntityReaction('manga', manga.id, nextSelection || '')
       .then(result => {
@@ -428,19 +553,25 @@ export const MangaDetail = () => {
       });
   };
 
+  const reactWithTrace = (reactionId: MangaReactionId) => {
+    setTracingReaction(reactionId);
+    window.setTimeout(() => setTracingReaction((current) => (current === reactionId ? null : current)), 700);
+    handleReaction(reactionId);
+  };
+
   if (loading) {
-    return <div className="min-h-screen bg-[#02040a]" />;
+    return <div role="status" aria-label="Cargando ficha del manga" className="manga-detail-loading min-h-screen bg-surface px-6 pt-28"><div className="mx-auto grid max-w-[1208px] gap-12 lg:grid-cols-[264px_1fr_264px]" aria-hidden="true"><div className="aspect-[264/374] rounded bg-ink/10 animate-pulse motion-reduce:animate-none" /><div className="space-y-6"><div className="h-14 rounded bg-ink/10" /><div className="h-6 rounded bg-ink/10" /><div className="h-96 rounded bg-ink/5" /></div><div className="h-96 rounded bg-ink/5" /></div></div>;
   }
 
   if (error || !manga) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-5 bg-[#02040a] px-4 text-center text-white">
-        <BookOpen size={52} className="text-white/15" />
+      <div className="flex min-h-screen flex-col items-center justify-center gap-5 bg-surface px-4 text-center text-ink">
+        <BookOpen size={52} className="text-ink/15" />
         <div>
-          <h1 className="text-2xl font-black uppercase italic">Historia no disponible</h1>
-          <p className="mt-2 text-sm text-white/45">{error || 'Manga no encontrado.'}</p>
+          <h1 className="font-dela text-2xl font-normal">Historia no disponible</h1>
+          <p className="mt-2 font-montserrat text-sm text-muted">{error || 'Manga no encontrado.'}</p>
         </div>
-        <button onClick={() => navigate(-1)} className="rounded-xl bg-[#FF4D88] px-6 py-3 text-xs font-black uppercase tracking-wider text-white">
+        <button onClick={() => navigate(-1)} className="rounded-md bg-mukai-magenta px-6 py-3 font-montserrat text-xs font-extrabold uppercase text-white">
           Volver
         </button>
       </div>
@@ -450,240 +581,229 @@ export const MangaDetail = () => {
   const genres = manga.genres || [];
   const synopsis = cleanSynopsis(manga.titulo, manga.descripcion);
   const publishedDate = manga.publishedAt || manga.rawFecha;
-  const engagementStats = [
-    { label: 'Likes', value: engagement.likes, icon: Heart },
-    { label: 'Guardados', value: engagement.bookmarks, icon: Bookmark },
-    { label: 'Lectores conectados', value: engagement.online, icon: Users },
-  ];
-  const activeEngagementStat = engagementStats[activeEngagementIndex] || engagementStats[0];
-  const ActiveEngagementIcon = activeEngagementStat.icon;
-  const onlineReaderRemainder = engagement.online % 50;
-  const onlineReaderProgress = engagement.online > 0 && onlineReaderRemainder === 0
-    ? 100
-    : (onlineReaderRemainder / 50) * 100;
-  const engagementProgress = activeEngagementStat.label === 'Lectores conectados'
-    ? onlineReaderProgress
-    : ((activeEngagementIndex + 1) / engagementStats.length) * 100;
-  const typeIndicatorColor = /manhwa|manhua/i.test(manga.tipo || '') ? '#8b5cf6' : '#FF4D88';
-  // Distintivo de la portada según la colección a la que pertenece la ficha.
+
   const coverBadge = collectionBadge(manga);
 
+  if (isMobile) {
+    return (
+      <>
+      <MobileMangaDetail
+        accent={detailAccent}
+        manga={manga}
+        chapters={chapters}
+        related={related}
+        initialComments={initialComments}
+        commentsLoading={commentsLoading}
+        commentsError={commentsError}
+        chaptersLoading={chaptersLoading}
+        chaptersError={chaptersError}
+        relatedLoading={relatedLoading}
+        secondaryReady={secondaryReady}
+        isBookmarked={isBookmarked}
+        isLiked={isLiked}
+        likes={engagement.likes}
+        online={engagement.online}
+        interactionBusy={interactionBusy}
+        onBookmark={handleBookmark}
+        onLike={() => void handleLike()}
+        reactionCounts={reactionCounts}
+        selectedReaction={selectedReaction}
+        reactionError={reactionError}
+        onReact={handleReaction}
+        purchasedIds={purchasedIds}
+        userCoins={userCoins}
+        userInfo={userInfo}
+        onPurchaseSuccess={handlePurchaseSuccess}
+        onReadFirst={handleReadFirst}
+        hasFirstChapter={hasFirstChapter}
+        synopsis={synopsis}
+      />
+      <Footer />
+      </>
+    );
+  }
+
   return (
-    <main className={`manga-detail-page relative min-h-screen overflow-x-clip transition-colors duration-500 ${isLightMode ? 'manga-detail-theme-light bg-white text-black' : 'manga-detail-theme-dark bg-black text-white'}`}>
+    <main data-accent={detailAccent} className="manga-detail-desktop relative min-h-screen overflow-x-clip bg-surface text-ink">
+
       <div className="fixed inset-0 z-0" aria-hidden="true">
         <img src={manga.portada} alt="" className="h-full w-full origin-top scale-105 object-cover object-top blur-[2px]" />
-        <div className={`absolute inset-0 ${isLightMode ? 'bg-[linear-gradient(90deg,rgba(255,255,255,.97),rgba(255,255,255,.91)_52%,rgba(255,255,255,.96))]' : 'bg-[linear-gradient(90deg,rgba(0,0,0,.95),rgba(0,0,0,.84)_52%,rgba(0,0,0,.94))]'}`} />
-        <div className={`absolute inset-0 bg-gradient-to-b ${isLightMode ? 'from-white/45 via-transparent to-white' : 'from-black/45 via-transparent to-black'}`} />
+        <div className="absolute inset-0 bg-surface/90" />
+        <div className="absolute inset-0 bg-gradient-to-b from-surface/40 via-transparent to-surface" />
       </div>
+      <ReactionRingGradient />
 
-      <section className="relative z-10 pb-20 pt-28 md:pt-32">
-        <div className="desktop-content-shell mx-auto w-full max-w-[1780px] px-3 sm:px-5 lg:px-4 2xl:px-6">
-          <div className="mb-2 grid items-center gap-4 xl:grid-cols-[270px_minmax(0,1fr)_300px] xl:gap-6">
-            {/* Va en la primera columna para quedar justo encima de la portada. */}
-            <div className="mx-auto w-full max-w-[300px] lg:max-w-none xl:col-start-1 xl:row-start-1">
-              <MangaDetailClock isLight={isLightMode} />
+      <section className="manga-detail-stage relative z-10 pb-20 pt-32">
+        <div className="manga-detail-container mx-auto w-full max-w-[1780px] px-4 lg:!max-w-[1366px] 2xl:px-6">
+          <div className="manga-detail-topbar mb-2 grid items-center gap-4 xl:grid-cols-[270px_minmax(0,1fr)_300px] xl:gap-6">
+
+            <div className="mx-auto w-full xl:col-start-1 xl:row-start-1">
+              <MangaDetailClock />
             </div>
-            <div className="text-center xl:col-start-3 xl:row-start-1">
-              <p className={`manga-detail-social-prompt text-[13px] ${isLightMode ? 'text-black/60' : 'text-white/60'}`}>¡No olvides seguirnos!</p>
-              <div className="mt-1 flex flex-wrap items-center justify-center gap-0.5" aria-label="Redes sociales de MangaMukai">
-                {FOOTER_SOCIALS.map(({ name, href, icon: SocialIcon }) => (
-                  <a key={name} href={href} target="_blank" rel="noreferrer" aria-label={name} title={name} className="manga-detail-social-link flex h-9 w-8 items-center justify-center bg-transparent transition-all hover:-translate-y-0.5 hover:text-[#FF4D88]">
-                    <SocialIcon size={21} />
-                  </a>
-                ))}
-              </div>
+            <div className="xl:col-start-3 xl:row-start-1">
+              <MangaDetailSocials />
             </div>
           </div>
-          <div data-testid="manga-detail-social-divider" className={`mb-5 h-px w-full bg-gradient-to-r from-transparent via-current to-transparent ${isLightMode ? 'text-black/20' : 'text-white/20'}`} aria-hidden="true" />
+          <div className="mb-5 h-[2px] w-full bg-gradient-to-r from-transparent via-ink/20 to-transparent" aria-hidden="true" />
 
-          <div className="grid items-start gap-9 lg:grid-cols-[270px_minmax(0,1fr)] xl:grid-cols-[270px_minmax(0,1fr)_300px] xl:gap-6">
+          <div className="manga-detail-grid grid items-start gap-9 lg:grid-cols-[270px_minmax(0,1fr)] xl:grid-cols-[270px_minmax(0,1fr)_300px] xl:gap-6">
             <motion.aside
+              ref={coverColumnRef}
               initial={{ opacity: 0, x: -20 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.45 }}
-              data-testid="manga-detail-left-column"
-              className="manga-detail-sticky-column no-scrollbar order-1 mx-auto w-full max-w-[300px] lg:max-w-none xl:col-start-1 xl:row-start-1 xl:max-h-[calc(100vh-2.5rem)] xl:overflow-y-auto xl:overscroll-contain"
+              className="manga-detail-cover-column w-full xl:col-start-1 xl:row-start-1"
             >
-              <div className={`manga-detail-cover relative aspect-[3/4.35] overflow-hidden rounded-[8px] border ${isLightMode ? 'border-black/10 bg-white' : 'border-white/10 bg-black'}`}>
-                <img src={manga.portada} alt={`Portada de ${toTitleCase(manga.titulo)}`} className="h-full w-full object-cover" />
+              <div className="manga-detail-cover relative aspect-[3/4.35] rounded-lg">
+                <HoloCard image={manga.portada} alt={`Portada de ${toTitleCase(manga.titulo)}`} foilEnabled={false} tiltMax={14} hoverScale={1.04} radius={0} idle={false} />
               </div>
 
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <button type="button" onClick={handleReadFirst} disabled={!firstChapter} className="poppins-bold flex min-h-[48px] items-center justify-center rounded-md bg-[#FF4D88] px-3 py-3 text-[14px] text-white transition hover:-translate-y-0.5 hover:bg-[#ef2f73] disabled:cursor-not-allowed disabled:opacity-45">
-                  Leer capítulo 1
+
+              <div className="manga-detail-actions">
+                <button type="button" onClick={handleReadFirst} disabled={!hasFirstChapter} className="flex h-12 min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-md bg-mukai-magenta px-2 font-montserrat text-[13px] font-extrabold text-white transition-transform hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45">
+                  Leer Capítulo 1
                 </button>
-                <button type="button" onClick={handleBookmark} className={`poppins-regular flex min-h-[48px] items-center justify-center gap-2 rounded-md border px-3 py-2.5 text-[14px] transition ${isBookmarked ? 'border-[#FF4D88]/40 bg-[#FF4D88]/15 text-[#FF4D88]' : isLightMode ? 'border-black/10 bg-white/80 text-black hover:border-[#FF4D88]' : 'border-white/10 bg-white/10 text-white hover:border-[#FF4D88]'}`}>
-                  {interactionBusy === 'bookmark' ? <Loader2 size={14} className="animate-spin" /> : isBookmarked ? <BookMarked size={14} /> : <Bookmark size={14} />}{isBookmarked ? 'Guardado' : 'Guardar'}
-                </button>
-              </div>
-
-              <div className="manga-detail-stat-carousel manga-cyber-stat-card relative mt-4" aria-label="Estadísticas del manga" aria-live="polite">
-                <div className="manga-cyber-stat-content">
-                  <AnimatePresence mode="wait" initial={false}>
-                    <motion.div
-                      key={activeEngagementStat.label}
-                      className="manga-cyber-stat-slide"
-                      initial={{ opacity: 0, x: 16 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -16 }}
-                      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-                      aria-label={`${activeEngagementStat.label}: ${formatCompactNumber(activeEngagementStat.value)}`}
-                    >
-                      <div className="manga-cyber-stat-copy">
-                        <strong className="manga-cyber-stat-value tabular-nums">{formatCompactNumber(activeEngagementStat.value)}</strong>
-                        <span className={`manga-cyber-stat-label ${activeEngagementStat.label === 'Lectores conectados' ? 'is-long' : ''}`}>{activeEngagementStat.label}</span>
-                      </div>
-                      <span className={`manga-cyber-stat-icon ${activeEngagementStat.label === 'Likes' ? 'is-heart' : ''}`}>
-                        <ActiveEngagementIcon size={22} strokeWidth={2.15} />
-                      </span>
-                    </motion.div>
-                  </AnimatePresence>
-                  <div className="manga-cyber-progress-track">
-                    <span className="manga-cyber-progress-track-inner" />
-                    <motion.span
-                      key={`stat-progress-${activeEngagementIndex}`}
-                      aria-hidden="true"
-                      className="manga-cyber-progress-fill"
-                      initial={{ scaleX: 0 }}
-                      animate={{ scaleX: engagementProgress / 100 }}
-                      transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-                    />
-                    <strong className="manga-cyber-progress-percentage tabular-nums">{Math.round(engagementProgress)}%</strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* Etiquetas de la ficha y "Me gusta", antes encima de la portada:
-                  ahora en una sola fila bajo el contador de likes y lectores. */}
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="manga-detail-cover-tag inline-flex items-center rounded-md bg-[#FF4D88] px-3 py-2 text-[11px] uppercase leading-none text-white shadow-lg">
-                  Estreno
-                </span>
-                {coverBadge === 'bn' ? (
-                  <span className="manga-detail-cover-tag inline-flex items-center rounded-md bg-zinc-100 px-3 py-2 text-[11px] uppercase leading-none text-black shadow-lg">B&amp;N</span>
-                ) : coverBadge === 'hot' ? (
-                  <span className="manga-detail-cover-tag inline-flex items-center rounded-md bg-red-600 px-3 py-2 text-[11px] uppercase leading-none text-white shadow-lg">Hot</span>
-                ) : (
-                  <span className="manga-detail-cover-tag inline-flex items-center gap-1.5 rounded-md bg-violet-600 px-3 py-2 text-[11px] uppercase leading-none text-white shadow-lg">
-                    Color
-                    <Palette size={14} strokeWidth={2.3} aria-hidden="true" />
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={handleLike}
+                <SaveButton
+                  mangaId={manga.id}
+                  onSave={handleBookmark}
                   disabled={interactionBusy !== ''}
-                  aria-label={isLiked ? 'Quitar Me gusta' : 'Me gusta'}
-                  className={`ml-auto flex shrink-0 items-center justify-center bg-transparent transition-all hover:scale-110 disabled:cursor-not-allowed disabled:opacity-60 ${isLiked ? 'text-[#FF4D88]' : isLightMode ? 'text-black/70 hover:text-[#FF4D88]' : 'text-white/80 hover:text-[#FF4D88]'}`}
-                >
-                  {interactionBusy === 'like' ? <Loader2 size={24} className="animate-spin" /> : <Heart size={24} fill={isLiked ? 'currentColor' : 'none'} />}
-                </button>
+                  saved={isBookmarked}
+                  iconClassName="size-[21px]"
+                  className={`flex h-12 w-28 shrink-0 items-center justify-center gap-2 rounded-md border bg-surface font-montserrat text-[13px] font-extrabold uppercase transition-transform active:scale-95 ${'border-neutral-400 text-white'}`}
+                />
               </div>
 
-              <div className="mt-2 px-1">
-                <SidebarMetaRow icon={<BookType />} label="Tipo" value={manga.tipo || 'Manga'} isLight={isLightMode} valueDotColor={typeIndicatorColor} />
-                <SidebarMetaRow icon={<Building2 />} label="Estudio" value={manga.studio || 'N/A'} isLight={isLightMode} />
-                <SidebarMetaRow icon={<MonitorPlay />} label="Plataforma" value={manga.platform || 'N/A'} isLight={isLightMode} />
-                <SidebarMetaRow icon={<CalendarDays />} label="Publicación" value={formatDate(publishedDate)} isLight={isLightMode} />
+              <MangaSeasonSelector key={manga.id} cover={manga.portada} title={toTitleCase(manga.titulo)} likeAction={
+                <MangaSeriesLikeButton liked={isLiked} likes={engagement.likes} busy={interactionBusy === 'like'} disabled={interactionBusy !== ''} onClick={() => void handleLike()} />
+              } />
+
+
+              <div className="manga-detail-badges">
+                <span className="manga-detail-views" aria-label={manga.totalViews === undefined ? 'Vistas no disponibles' : `${formatCompactNumber(manga.totalViews)} vistas`}><DetailViewsIcon size={18} />{manga.totalViews === undefined ? '--' : formatCompactNumber(manga.totalViews)}</span>
+                {coverBadge === 'bn' ? (
+                  <span className={`${BADGE} bg-zinc-100 text-black`}>B&amp;N</span>
+                ) : coverBadge === 'hot' ? (
+                  <span className={`${BADGE} bg-red-600 text-white`}>Hot</span>
+                ) : (
+                  <span className={`${BADGE} bg-mukai-purple text-white`}><PaletteIcon size={16} />Color</span>
+                )}
+              </div>
+
+              <div className="manga-detail-metadata mt-4 px-1">
+                <MetaRow icon={<TypeIcon size={26} />} label="Tipo" value={manga.tipo?.trim() || '--'} dotColor={manga.tipo?.trim() ? typeDotColor(manga.tipo) : undefined} />
+                {manga.author && <MetaRow icon={<StudioIcon size={25} />} label="Autor" value={manga.author} />}
+                <MetaRow icon={<StudioIcon size={25} />} label="Estudio" value={manga.studio?.trim() || '--'} />
+                <MetaRow icon={<PlatformIcon size={26} />} label="Plataforma" value={manga.platform?.trim() || '--'} />
+                <MetaRow icon={<PublishedIcon size={27} />} label="Publicación" value={formatDate(publishedDate)} />
               </div>
             </motion.aside>
 
-            <motion.section initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.06, duration: 0.5 }} className="order-2 min-w-0 xl:col-start-2 xl:row-start-1 xl:px-1">
-              {!isDesktopMusicPlacement && (
-                <div className="mx-auto mb-6 w-full max-w-[340px]">
-                  <MangaMusicCard cover={manga.portada} compactHeight isLight={isLightMode} />
-                </div>
-              )}
-              <header className={`border-b pb-5 ${isLightMode ? 'border-black/10' : 'border-white/10'}`}>
-                <h1 className={`text-center font-[Montserrat] text-[clamp(1.2rem,1.6vw,1.72rem)] font-bold uppercase leading-[1.16] tracking-[-0.025em] ${isLightMode ? 'text-black' : 'text-white'}`}>{manga.titulo.toLocaleUpperCase('es')}</h1>
-                {manga.tituloOriginal && (
-                  <p className={`mx-auto mt-2 w-fit max-w-full rounded-md px-3 py-1 text-center font-[Montserrat] text-[clamp(0.8rem,1vw,0.95rem)] font-medium backdrop-blur-md ${isLightMode ? 'bg-black/[0.06] text-black/70' : 'bg-white/[0.08] text-white/75'}`}>
-                    {manga.tituloOriginal}
-                  </p>
-                )}
+            <motion.section initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.06, duration: 0.5 }} className="manga-detail-content min-w-0 xl:col-start-2 xl:row-start-1 xl:px-1">
+              <header className="border-b border-line pb-5">
+                <h1 className="text-center font-montserrat text-[clamp(1.3rem,1.7vw,1.8rem)] font-black leading-[1.15] text-ink">{toTitleCase(manga.titulo)}</h1>
+                {manga.tituloOriginal?.trim() && <p className="manga-detail-original-title">{manga.tituloOriginal.trim()}</p>}
+
                 {genres.length > 0 && (
-                  <div className="no-scrollbar mt-4 flex flex-nowrap items-center justify-start gap-2 overflow-x-auto whitespace-nowrap px-1 pb-1 sm:mx-auto sm:w-fit sm:max-w-full sm:justify-center sm:overflow-hidden">
-                    <span className="shrink-0 text-lg font-black text-[#FF4D88]">#</span>
-                    {genres.map((genre, index) => (
-                      <Link key={genre} to={`/biblioteca?genre=${encodeURIComponent(genre)}`} className={`shrink-0 rounded-md border px-3 py-1.5 text-[11px] font-bold transition hover:border-[#FF4D88] hover:text-[#FF4D88] ${index >= 4 ? 'sm:hidden' : ''} ${isLightMode ? 'border-black/10 bg-white/60 text-black/60' : 'border-white/10 bg-black/35 text-white/60'}`}>{genre}</Link>
+                  <div role="list" aria-label="Géneros" className="manga-detail-genres">
+                    {genres.slice(0, 6).map((genre) => (
+                      <span key={genre} role="listitem"><Link to={`/biblioteca?genre=${encodeURIComponent(genre)}`}>{genre}</Link></span>
                     ))}
                   </div>
                 )}
               </header>
 
-              <nav className={`mt-4 grid grid-cols-[1.12fr_.88fr_1fr] rounded-full border p-1 backdrop-blur-xl ${isLightMode ? 'border-black/10 bg-white/70' : 'border-white/10 bg-black/60'}`} aria-label="Secciones del manga">
-                <button type="button" onClick={() => setActiveContent('chapters')} className={`manga-detail-section-tab flex items-center justify-center gap-1 whitespace-nowrap rounded-full px-1 py-2 text-[12px] transition sm:gap-2 sm:px-3 sm:text-[13px] xl:text-[14px] ${activeContent === 'chapters' ? 'bg-[#FF4D88] text-white' : isLightMode ? 'text-black hover:text-[#FF4D88]' : 'text-white/70 hover:text-white'}`}><List className="h-[18px] w-[18px] sm:h-[18px] sm:w-[18px]" />Capítulos ({chapters.length})</button>
-                <button type="button" onClick={() => setActiveContent('synopsis')} className={`manga-detail-section-tab flex items-center justify-center gap-1 whitespace-nowrap rounded-full px-1 py-2 text-[12px] transition sm:gap-2 sm:px-3 sm:text-[13px] xl:text-[14px] ${activeContent === 'synopsis' ? 'bg-[#FF4D88] text-white' : isLightMode ? 'text-black hover:text-[#FF4D88]' : 'text-white/70 hover:text-white'}`}><BookOpen className="h-[18px] w-[18px] sm:h-[18px] sm:w-[18px]" />Sinopsis</button>
-                <a href="#comentarios" className={`manga-detail-section-tab flex items-center justify-center gap-1 whitespace-nowrap rounded-full px-1 py-2 text-[12px] transition sm:gap-2 sm:px-3 sm:text-[13px] xl:text-[14px] ${isLightMode ? 'text-black hover:text-[#FF4D88]' : 'text-white/70 hover:text-white'}`}><MessageSquareText className="h-[18px] w-[18px] sm:h-[18px] sm:w-[18px]" />Comentarios</a>
+
+              <nav aria-label="Secciones del manga" className="manga-detail-section-nav">
+                <div className="manga-detail-tabs">
+                  <GooeySelector activeIndex={tabIndex} />
+                  <button type="button" onClick={() => { setActiveContent('chapters'); setTabIndex(0); }} aria-current={tabIndex === 0} className={tabClass(tabIndex === 0)}>
+                    <ChaptersTabIcon size={22} /> Capítulos ({Math.max(chapters.length, manga.chapterCount ?? 0)})
+                  </button>
+                  <button type="button" onClick={() => { setActiveContent('synopsis'); setTabIndex(1); }} aria-current={tabIndex === 1} className={tabClass(tabIndex === 1)}>
+                    <SynopsisTabIcon size={19} /> Sinopsis
+                  </button>
+                  <button type="button" onClick={() => { setActiveContent('comments'); setTabIndex(2); }} aria-current={tabIndex === 2} className={tabClass(tabIndex === 2)}>
+                    <CommentsTabIcon size={22} /> Comentarios
+                  </button>
+                </div>
               </nav>
 
-              {activeContent === 'chapters' ? (
-                <section id="capitulos" className="mt-5 scroll-mt-28">
-                  <div className="mb-6 flex items-center gap-2">
-                    <label className={`relative flex h-11 min-w-0 flex-1 items-center overflow-hidden rounded-xl border ${isLightMode ? 'border-black/10 bg-white/[0.34]' : 'border-white/10 bg-black/25'}`}>
-                      <Search size={16} className={`ml-4 shrink-0 ${isLightMode ? 'text-black/35' : 'text-white/35'}`} />
-                      <input type="search" aria-label="Buscar por número de capítulo o título" value={chapterSearch} onChange={(event) => setChapterSearch(event.target.value)} placeholder="Buscar por número de capítulo o título" className={`h-full min-w-0 flex-1 bg-transparent px-3 text-sm outline-none ${isLightMode ? 'text-black placeholder:text-black/30' : 'text-white placeholder:text-white/30'}`} />
+              <section hidden={activeContent !== 'chapters'} id="capitulos" aria-label="Capítulos" aria-busy={chaptersLoading} className="manga-chapters-section scroll-mt-28">
+                  <div className="manga-chapter-search">
+                    <label className="flex h-11 min-w-0 flex-1 items-center gap-3 rounded-lg border-[0.5px] border-line bg-ink/[.06] px-3.5">
+                      <SearchIcon size={22} className="shrink-0 text-ink/60" />
+                      <input
+                        type="search"
+                        aria-label="Buscar por número de capítulo o título"
+                        value={chapterSearch}
+                        onChange={(event) => setChapterSearch(event.target.value)}
+                        placeholder="Busca por número de capítulo o título"
+                        className="h-full min-w-0 flex-1 bg-transparent font-montserrat text-[13px] leading-5 text-ink caret-mukai-magenta outline-none placeholder:text-ink/40 [&::-webkit-search-cancel-button]:hidden"
+                      />
                     </label>
                     <button
                       type="button"
                       onClick={() => setChapterSortOrder((current) => current === 'desc' ? 'asc' : 'desc')}
                       aria-label={chapterSortOrder === 'desc' ? 'Ordenar capítulos del menor al mayor' : 'Ordenar capítulos del mayor al menor'}
                       title={chapterSortOrder === 'desc' ? 'Actualmente: mayor a menor' : 'Actualmente: menor a mayor'}
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center gap-0 rounded-xl border transition hover:border-[#FF4D88] hover:text-[#FF4D88] ${isLightMode ? 'border-black/10 bg-white/[0.34] text-black' : 'border-white/10 bg-black/25 text-white'}`}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border-[0.5px] border-line bg-ink/[.06] text-ink transition-colors hover:border-mukai-magenta"
                     >
-                      <ArrowUp strokeWidth={2.2} className={`manga-chapter-sort-arrow ${chapterSortOrder === 'asc' ? 'opacity-100' : 'opacity-30'}`} />
-                      <ArrowDown strokeWidth={2.2} className={`manga-chapter-sort-arrow ${chapterSortOrder === 'desc' ? 'opacity-100' : 'opacity-30'}`} />
+                      <SortDownIcon size={22} className={chapterSortOrder === 'desc' ? 'opacity-100' : 'opacity-50'} />
+                      <SortUpIcon size={22} className={chapterSortOrder === 'asc' ? 'opacity-100' : 'opacity-50'} />
                     </button>
                   </div>
-                  {chapterSearch.trim() && filteredChapters.length === 0 ? (
-                    <div className={`rounded-2xl border px-5 py-16 text-center text-sm ${isLightMode ? 'border-black/10 bg-white/70 text-black/45' : 'border-white/10 bg-black/50 text-white/40'}`}>No encontramos capítulos con esa búsqueda.</div>
+                  {chaptersError ? (
+                    <p role="alert" className="rounded-lg border border-line py-14 text-center font-montserrat text-xs text-muted">{chaptersError}</p>
+                  ) : chaptersLoading ? null : chapterSearch.trim() && filteredChapters.length === 0 ? (
+                    <p className="rounded-lg border border-line py-14 text-center font-montserrat text-xs text-muted">No encontramos capítulos con esa búsqueda.</p>
                   ) : (
-                    <ChapterList chapters={filteredChapters} purchasedChapterIds={purchasedIds} userCoins={userCoins} userInfo={userInfo} onPurchaseSuccess={handlePurchaseSuccess} isLight={isLightMode} sortOrder={chapterSortOrder} />
+                    <ChapterList mangaId={String(manga.eroSeri || manga.id)} chapters={filteredChapters} isLight={isLightMode} purchasedChapterIds={purchasedIds} userCoins={userCoins} userInfo={userInfo} onPurchaseSuccess={handlePurchaseSuccess} sortOrder={chapterSortOrder} />
                   )}
                 </section>
-              ) : (
-                <section id="sinopsis" className={`relative mt-5 scroll-mt-28 overflow-hidden rounded-2xl border p-5 backdrop-blur-xl ${isLightMode ? 'border-black/10 bg-white/[0.72]' : 'border-white/10 bg-black/[0.52]'}`}>
-                  <h2 className={`manga-detail-synopsis-heading text-sm font-semibold ${isLightMode ? 'text-black' : 'text-white'}`}>Sinopsis</h2>
-                  <p ref={synopsisRef} className={`manga-detail-synopsis-copy mt-3 text-justify text-sm leading-7 ${synopsisExpanded ? '' : 'is-collapsed'} ${isLightMode ? 'text-black/60' : 'text-white/55'}`}>{synopsis || 'La sinopsis de este manga todavía no está disponible.'}</p>
-                  {synopsisHasOverflow && <button type="button" onClick={() => setSynopsisExpanded((current) => !current)} className="mx-auto mt-4 flex items-center gap-1 text-[10px] font-bold text-[#FF4D88]">{synopsisExpanded ? 'Ver menos' : 'Ver más'}<ChevronDown size={13} className={synopsisExpanded ? 'rotate-180' : ''} /></button>}
+              {activeContent === 'synopsis' ? (
+                <section id="sinopsis" aria-label="Sinopsis" className="mt-5 scroll-mt-28 rounded-2xl border-[0.5px] border-line bg-surface/60 p-5">
+                  <p ref={synopsisRef} className={`text-justify font-montserrat text-[14px] font-normal leading-6 text-ink/90 ${synopsisExpanded ? '' : 'line-clamp-[9]'}`}>{synopsis || 'La sinopsis de este manga todavía no está disponible.'}</p>
+                  {synopsisHasOverflow && (
+                    <button type="button" onClick={() => setSynopsisExpanded((current) => !current)} aria-expanded={synopsisExpanded} className="mx-auto mt-3 flex min-h-11 items-center gap-1.5 px-2 font-montserrat text-[15px] font-semibold text-mukai-magenta">
+                      {synopsisExpanded ? 'Ver menos' : 'Ver más'}<ChevronDown size={18} className={synopsisExpanded ? 'rotate-180' : ''} />
+                    </button>
+                  )}
                 </section>
-              )}
+              ) : null}
 
-              <div className={`mt-7 rounded-2xl border px-4 py-4 ${isLightMode ? 'border-black/10 bg-white/[0.28]' : 'border-white/10 bg-black/20'}`} aria-label="Reacciones del manga">
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  {reactionError && <p role="alert" className="text-xs text-red-500">{reactionError}</p>}
+              <div className="flex flex-col">
+              <MangaCommunityLinks />
+              <div className="manga-detail-reactions" aria-label="Reacciones del manga">
+                {reactionError && <p role="alert" className="mb-3 text-center font-montserrat text-xs text-red-500">{reactionError}</p>}
+                <div className="grid grid-cols-6 items-start gap-2.5">
                   {MANGA_REACTIONS.map((reaction) => (
-                    <div key={reaction.id} className="flex flex-col items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleReaction(reaction.id)}
-                        aria-label={reaction.label}
-                        aria-pressed={selectedReaction === reaction.id}
-                        title={reaction.label}
-                        className={`group flex h-[76px] w-[76px] items-center justify-center rounded-full transition-colors ${selectedReaction === reaction.id ? 'border-2 border-[#FF4D88] bg-transparent shadow-[0_0_13px_rgba(255,77,136,0.42)]' : isLightMode ? 'border border-transparent bg-white/80 shadow-[0_0_7px_rgba(0,0,0,0.24)]' : 'border border-transparent bg-white/[0.05] shadow-[0_0_7px_rgba(255,255,255,0.22)]'}`}
-                      >
-                        <span className="text-[36px] leading-none transition-transform duration-200 ease-out group-hover:scale-110" aria-hidden="true">
-                          {reaction.symbol}
-                        </span>
-                      </button>
-                      <span className={`manga-reaction-count tabular-nums ${selectedReaction === reaction.id ? 'is-selected' : ''}`}>{formatCompactNumber(reactionCounts[reaction.id])}</span>
+                    <div key={reaction.id} className="flex flex-col items-center gap-[7px]">
+                      <ReactionButton
+                        reaction={reaction}
+                        count={reactionCounts[reaction.id]}
+                        selected={selectedReaction === reaction.id}
+                        tracing={tracingReaction === reaction.id}
+                        onReact={() => reactWithTrace(reaction.id)}
+                        className="aspect-square w-full max-w-[76px]"
+                      />
                     </div>
                   ))}
                 </div>
               </div>
+              <div className={`manga-detail-comments${activeContent === 'comments' ? ' order-first' : ''}`}>
+                <MangaComments key={manga.id} mangaId={String(manga.id)} initialComments={initialComments} loading={commentsLoading} loadError={commentsError} />
+              </div>
+              </div>
             </motion.section>
 
-            <motion.div data-testid="manga-detail-right-column" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.12, duration: 0.5 }} className="manga-detail-sticky-column order-3 flex flex-col gap-5 lg:col-[1/3] xl:col-start-3 xl:row-start-1 xl:h-[calc(100vh-2.5rem)] xl:min-h-0">
-              {isDesktopMusicPlacement && <MangaMusicCard cover={manga.portada} compactHeight isLight={isLightMode} />}
-              <MangaRecommendationSidebar items={related} currentId={manga.id} isLight={isLightMode} />
+            <motion.div ref={sidebarRef} initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.12, duration: 0.5 }} className="manga-detail-sidebar flex flex-col gap-5">
+              {secondaryReady ? <MangaMusicCard cover={manga.portada} compactHeight isLight={isLightMode} /> : <div className="h-40 rounded-2xl bg-ink/5" aria-label="Cargando música" />}
+              <MangaRecommendations loading={relatedLoading} items={related} currentId={manga.id} className="xl:min-h-0 xl:flex-1 xl:px-4" listClassName="h-[600px] xl:h-auto xl:min-h-0 xl:flex-1" />
             </motion.div>
           </div>
         </div>
       </section>
 
-      <div id="comentarios" className="relative z-10 scroll-mt-28">
-        <MangaComments mangaId={String(manga.id)} initialComments={initialComments} isLight={isLightMode} />
-      </div>
       <Footer />
     </main>
   );

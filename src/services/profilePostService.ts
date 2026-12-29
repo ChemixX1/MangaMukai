@@ -1,3 +1,4 @@
+import { fetchData } from '../utils/fetchData';
 import { MANGAMUKAI_API } from '../config/api';
 import { clearStoredAuth, getStoredToken } from './authService';
 
@@ -73,7 +74,7 @@ const ensureSuccess = async (response: Response): Promise<PostPayload> => {
 
 export const getProfilePosts = async (userId: string | number): Promise<ProfilePost[]> => {
   const query = new URLSearchParams({ user_id: String(userId), limit: '18' });
-  const response = await fetch(`${MANGAMUKAI_API}/social/posts?${query.toString()}`, {
+  const response = await fetchData(`${MANGAMUKAI_API}/social/posts?${query.toString()}`, {
     credentials: 'include',
     headers: authHeaders(),
     cache: 'no-store',
@@ -109,7 +110,7 @@ export const createProfilePost = async (content: string, mediaId?: number): Prom
 };
 
 export const getProfilePostComments = async (postId: number, before?: number) => {
-  const response = await fetch(`${MANGAMUKAI_API}/social/posts/${postId}/comments${before ? `?before=${before}` : ''}`, { headers: authHeaders(), credentials: 'include', cache: 'no-store' });
+  const response = await fetchData(`${MANGAMUKAI_API}/social/posts/${postId}/comments${before ? `?before=${before}` : ''}`, { headers: authHeaders(), credentials: 'include', cache: 'no-store' });
   const payload = await ensureSuccess(response);
   return { comments: payload.comments || [], hasMore: !!payload.has_more };
 };

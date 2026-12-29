@@ -1,0 +1,67 @@
+.emergency-screen {
+  --maintenance-overlay: rgb(0 0 0 / 42%);
+  background:
+    linear-gradient(var(--maintenance-overlay), var(--maintenance-overlay)),
+    #09061a url("../../../Dama del Mandala Cósmico.png") center / cover no-repeat;
+  text-shadow: 0 2px 12px #09061a, 0 1px 4px #09061a;
+}
+
+.emergency-dot {
+  display: inline-block;
+}
+
+.emergency-gear-small {
+  --gear-angle: 30deg;
+  transform: rotate(var(--gear-angle));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .emergency-wordmark {
+    animation: emergency-paint 750ms ease-out backwards;
+  }
+
+  .emergency-character {
+    animation: emergency-type 1ms step-end backwards;
+  }
+
+  .emergency-dot {
+    animation: emergency-dot-hop 1.35s ease-in-out infinite backwards;
+  }
+
+  .emergency-gear {
+    animation: emergency-gear-turn 4s linear infinite;
+  }
+
+  .emergency-gear-small {
+    animation-direction: reverse;
+  }
+}
+
+@keyframes emergency-paint {
+  from {
+    clip-path: polygon(-15% -40%, -10% -40%, -14% 20%, -8% 55%, -12% 140%, -15% 140%);
+  }
+
+  to {
+    clip-path: polygon(-15% -40%, 116% -40%, 112% 20%, 118% 55%, 114% 140%, -15% 140%);
+  }
+}
+
+@keyframes emergency-type {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes emergency-dot-hop {
+  0% { opacity: 0; }
+  12%, 100% { opacity: 1; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-0.2em); }
+  48% { transform: translateY(0); }
+}
+
+/* Rotación contraria inspirada en Gear processing de rujilabs/motion-patterns. */
+@keyframes emergency-gear-turn {
+  from { transform: rotate(var(--gear-angle, 0deg)); }
+  to { transform: rotate(calc(1turn + var(--gear-angle, 0deg))); }
+}
+

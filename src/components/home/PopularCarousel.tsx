@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Crown, TrendingUp, BookOpen } from "lucide-react";
+import { Crown, BookOpen } from "lucide-react";
 import { Link } from "react-router-dom";
 import { getPopularWomenByViews, getUltimosCapitulos } from '../../services/mangaService';
 import { useHomeData } from '../../context/HomeDataContext';
@@ -7,6 +7,8 @@ import { MangaMetaBar } from '../common';
 import { preloadImages } from '../../utils/preloadImages';
 import { whenIdle } from '../../utils/whenIdle';
 import type { MangaCapitulo } from '../../types/manga';
+import { HomeMangaCardTitle, HomeMangaRating, HomeMangaTypeBadge } from './HomeMangaCardDetails';
+import { RANKING_PERIODS, RankingPeriodFilter, type RankingPeriod } from './RankingPeriodFilter';
 
 // --- FUNCIONES DE ESTILO ---
 
@@ -17,16 +19,12 @@ const timeAgo = (dateString: string) => {
     const diffTime = Math.abs(now.getTime() - past.getTime());
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
     
-    if (diffDays <= 2) return "New"; 
-    return `${diffDays}d`;
-};
-
-const getTypeColor = (type: string) => {
-    const t = type ? type.toLowerCase() : "";
-    if (t.includes('manhwa')) return "bg-purple-600";
-    if (t.includes('manhua')) return "bg-green-600";
-    if (t.includes('novel')) return "bg-blue-600";
-    return "bg-[#FF4D88]"; // Rosa por defecto
+    if (diffDays <= 2) return "New";
+    if (diffDays >= 30) {
+        const months = Math.floor(diffDays / 30);
+        return `${String(months).padStart(2, "0")}M`;
+    }
+    return `${diffDays}D`;
 };
 
 interface CarouselManga {
@@ -83,9 +81,10 @@ interface PopularCarouselProps {
    * (definida a nivel de módulo): el efecto no la lleva en las dependencias.
    */
   filterMangas?: (items: MangaCapitulo[]) => MangaCapitulo[];
+  homePeriodFilter?: boolean;
 }
 
-export const PopularCarousel = ({ filterMangas }: PopularCarouselProps = {}) => {
+export const PopularCarousel = ({ filterMangas, homePeriodFilter = false }: PopularCarouselProps = {}) => {
   const { popularWeekly, popularHistorical, latestWomen, isReady } = useHomeData();
   const [items, setItems] = useState<CarouselManga[]>([]);
   const [loading, setLoading] = useState(true);
@@ -97,9 +96,7 @@ export const PopularCarousel = ({ filterMangas }: PopularCarouselProps = {}) => 
   // quietos, en vez de repetir la misma portada para rellenar el ancho.
   const [fillsViewport, setFillsViewport] = useState(true);
 
-  const [activeFilter, setActiveFilter] = useState("Semanal");
-
-  const filters = ["Semanal", "Mensual", "Histórico"];
+  const [activeFilter, setActiveFilter] = useState<RankingPeriod>('Semanal');
 
   /* La pestaña "Mensual" solo hace falta si el usuario la pulsa: se adelanta en
      un hueco libre para no robarle ancho de banda al carrusel que ya está a la vista. */
@@ -229,19 +226,25 @@ export const PopularCarousel = ({ filterMangas }: PopularCarouselProps = {}) => 
       <div className="desktop-content-shell home-popular-shell relative z-20 mx-auto w-full max-w-[1600px] px-4 sm:px-5 lg:px-8">
         
         {/* CABECERA */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between mb-4 gap-6">
-          <div className="flex items-center gap-3 border-l-4 border-[#FF4D88] pl-4">
-              <h2 className="home-theme-title text-2xl md:text-4xl font-[900] text-white uppercase italic tracking-tighter flex items-center gap-3">
-                  <span className="text-[#FF4D88] drop-shadow-[0_0_10px_rgba(255,77,136,0.6)]">
-                    <TrendingUp size={32} strokeWidth={3} />
+        <div className="mb-7 flex flex-col items-center justify-between gap-6 px-2 md:mb-8 md:flex-row md:items-center md:px-4 lg:px-6">
+          <div className="flex items-center gap-3">
+              <h2 className="home-theme-title font-montserrat text-2xl md:text-4xl font-[900] text-white uppercase italic leading-none tracking-tighter flex items-center gap-3">
+                  <span className="text-[#FF008C] shrink-0">
+                    <svg aria-hidden="true" width="40" height="48" viewBox="6 0 63 75" fill="none" xmlns="http://www.w3.org/2000/svg" className="h-10 w-auto md:h-12">
+                      <path d="M23.8525 75C8.48619 66.3396 4.44056 58.1424 6.75356 46.9468C8.46112 38.6798 14.0524 31.9539 14.5886 23.7028C16.977 28.0493 17.975 31.1835 18.2419 35.7256C25.8383 26.4184 30.8582 13.5341 31.1554 0C31.1554 0 50.9414 11.6256 52.2397 29.1863C53.943 25.5667 54.8004 19.818 53.0971 16.0923C58.2069 19.8182 88.1154 52.8946 49.046 75C56.3914 60.6976 50.941 41.3993 38.1873 32.4864C39.0391 36.3188 37.5457 50.6127 31.9034 56.8936C33.4668 46.3988 30.4159 41.9612 30.4159 41.9612C30.4159 41.9612 29.3688 47.8396 25.3061 53.7777C21.5961 59.2004 19.0254 64.9557 23.8525 75Z" fill="currentColor" />
+                    </svg>
                   </span>
-                  MANGAS <span className="text-[#FF4D88]">POPULARES</span>
+                  <span>
+                    MANGAS <span className="text-[#FF008C]">POPULARES</span>
+                  </span>
               </h2>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center gap-4 w-full md:w-auto">
+          {homePeriodFilter ? (
+            <RankingPeriodFilter value={activeFilter} onChange={setActiveFilter} />
+          ) : (
             <div className="home-theme-surface flex bg-[#0f1115] p-1 rounded-lg border border-white/10 w-full sm:w-auto">
-                {filters.map((filter) => (
+                {RANKING_PERIODS.map((filter) => (
                 <button
                     key={filter}
                     onClick={() => setActiveFilter(filter)}
@@ -254,16 +257,16 @@ export const PopularCarousel = ({ filterMangas }: PopularCarouselProps = {}) => 
                 </button>
                 ))}
             </div>
-
-          </div>
+          )}
         </div>
+      </div>
 
-        {/* SLIDER */}
-        <div className="relative min-h-[300px]">
+      {/* SLIDER — corte a todo el ancho de la pantalla */}
+      <div className="relative z-20 min-h-[300px] w-full">
             {!showSkeleton && (
             <div
               ref={viewportRef}
-              className="-mx-2 touch-pan-y overflow-hidden py-4"
+              className="w-full touch-pan-y overflow-hidden py-4"
               aria-label="Mangas populares en movimiento continuo"
               onTouchStart={() => setIsTouchPaused(true)}
               onTouchEnd={() => setIsTouchPaused(false)}
@@ -312,7 +315,7 @@ export const PopularCarousel = ({ filterMangas }: PopularCarouselProps = {}) => 
                                     to={`/manga/${manga.id}`} 
                                     tabIndex={copyIndex === 1 ? -1 : undefined}
                                     className={`
-                                        home-theme-surface
+                                        home-popular-card home-theme-surface
                                         group/card h-full transition-all duration-300
                                         flex flex-col relative rounded-xl overflow-hidden
                                         bg-[#0f1115] ring-1 ring-white/10 shadow-lg
@@ -326,39 +329,32 @@ export const PopularCarousel = ({ filterMangas }: PopularCarouselProps = {}) => 
                                             
                                             <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-black/40 to-transparent z-10" />
                                             
-                                            {/* RANKING (Abajo Izquierda - Sólido y más arriba) */}
-                                            <div className="absolute -bottom-2 -left-2 z-20 select-none pointer-events-none">
-                                                <span className={`text-[90px] md:text-[110px] font-[900] leading-none tracking-tighter ${rankConfig.text} drop-shadow-[4px_4px_0px_rgba(0,0,0,0.5)] italic`}>{rank}</span>
-                                            </div>
-
-                                            {/* ETIQUETA TIPO (Abajo Derecha - Movida aquí) */}
-                                            <div className="absolute bottom-2 right-2 z-30">
-                                                <span className={`${getTypeColor(manga.type)} text-white text-[9px] font-black px-2 py-0.5 rounded shadow-sm uppercase tracking-wider`}>
-                                                    {manga.type}
-                                                </span>
+                                            {/* La fila de insignias pasa arriba cuando la portada es demasiado estrecha. */}
+                                            <div className="pointer-events-none absolute inset-x-0 -bottom-2 z-20 flex flex-wrap-reverse items-start gap-x-0.5">
+                                                <span className={`home-popular-rank -ml-3 -mt-3.5 select-none font-montserrat text-[82px] font-[900] italic leading-none tracking-tighter drop-shadow-[4px_4px_0px_rgba(0,0,0,0.5)] md:-ml-3.5 md:text-[100px] ${rankConfig.text}`}>{rank}</span>
+                                                <div className="mb-4 ml-auto mr-1.5 flex items-center gap-2">
+                                                    <HomeMangaRating variant="popular" />
+                                                    <HomeMangaTypeBadge type={manga.type} variant="popular" />
+                                                </div>
                                             </div>
 
                                             {/* CORONA */}
                                             {rank === 1 && (
-                                                <div className="absolute top-2 right-2 bg-yellow-500 text-black p-1.5 rounded-md shadow-lg z-30 animate-bounce">
+                                                <div className="absolute top-2 right-2 bg-yellow-500 text-white p-1.5 rounded-md shadow-lg z-30 animate-bounce">
                                                     <Crown size={12} fill="currentColor" />
                                                 </div>
                                             )}
                                     </div>
 
-                                    {/* TÍTULO — altura fija para que el footer siempre quede abajo */}
-                                    <div className="relative z-20 px-3 flex items-center justify-center h-[2.6rem] md:h-[3rem]">
-                                        <h3 className={`home-theme-title text-[13px] md:text-[14px] font-[800] text-white leading-tight line-clamp-2 text-center transition-colors uppercase tracking-tight ${rankConfig.titleHover}`}>
-                                            {manga.title}
-                                        </h3>
-                                    </div>
+                                    <HomeMangaCardTitle title={manga.title} hoverClassName={rankConfig.titleHover} />
 
                                     <MangaMetaBar
                                       chapter={manga.chapterNum}
                                       isFree={manga.isFree}
                                       date={manga.date}
                                       accentClassName={rankConfig.accent}
-                                      className="pt-4 pb-2"
+                                      weightClassName="font-extrabold"
+                                      className="min-h-[50px] px-1.5 py-3.5 font-montserrat md:px-1.5"
                                     />
                                 </Link>
                             </div>
@@ -375,7 +371,6 @@ export const PopularCarousel = ({ filterMangas }: PopularCarouselProps = {}) => 
                     </div>
             </div>
             )}
-        </div>
       </div>
     </section>
   );

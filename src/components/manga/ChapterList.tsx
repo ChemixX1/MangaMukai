@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type MouseEvent } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
-import { BadgeCheck, ChevronDown, ChevronUp, Flame, Heart, LockKeyhole, MessageCircle } from "lucide-react";
+import { ChevronDown, ChevronUp, Flame, Heart, MessageCircle } from "lucide-react";
 import { PurchaseModal } from "../modals";
-import { DetailCoin3DIcon } from "../common";
+import { PurchasedIcon } from "./designIcons";
+import chapterCoins from "../../assets/manga/chapter-coins.webp";
 import { buyChapter, getStoredToken } from "../../services/authService";
 import { getChapterPreviewImage } from "../../services/mangaService";
 import { getChapterEngagement, setEntityReaction } from "../../services/communityService";
+import { createChapterMetadata } from "../../services/chapterMetadata";
 
 export interface Chapter {
   id: number | string;
@@ -21,6 +23,7 @@ export interface Chapter {
 }
 
 interface ChapterListProps {
+  mangaId: string;
   chapters: Chapter[];
   purchasedChapterIds: Set<string>;
   userCoins: number;
@@ -70,25 +73,15 @@ const formatUnlockTime = (remainingMilliseconds: number): string => {
 function PremiumUnlockTimer({
   chapterId,
   targetDate,
-  isLight,
   onExpire,
-  priceNode,
 }: {
   chapterId: number | string;
   targetDate: string;
-  isLight: boolean;
   onExpire: (chapterId: number | string) => void;
-  /** En móvil no hay sitio para las dos cosas: el aviso alterna con el precio. */
-  priceNode?: ReactNode;
 }) {
   const reduceMotion = useReducedMotion();
   const [now, setNow] = useState(() => Date.now());
-  // En móvil el hueco es uno solo, así que rotan tres avisos de uno en uno:
-  // precio, "¡Gratis En!" y la cuenta atrás. En escritorio solo los dos últimos.
-  const frames: Array<'price' | 'label' | 'countdown'> = priceNode
-    ? ['price', 'label', 'countdown']
-    : ['label', 'countdown'];
-  const [frameIndex, setFrameIndex] = useState(0);
+  const [showLabel, setShowLabel] = useState(true);
   const targetTime = new Date(targetDate).getTime();
   const remainingMilliseconds = Math.max(0, targetTime - now);
   const hasExpired = Number.isFinite(targetTime) && targetTime <= now;
@@ -105,54 +98,43 @@ function PremiumUnlockTimer({
     return () => window.clearTimeout(timer);
   }, [targetDate]);
 
-  const frameCount = frames.length;
   useEffect(() => {
-    setFrameIndex(0);
+    setShowLabel(true);
     if (reduceMotion) return;
 
-    const timer = window.setInterval(() => setFrameIndex((current) => (current + 1) % frameCount), 2200);
+    const timer = window.setInterval(() => setShowLabel((current) => !current), 2200);
     return () => window.clearInterval(timer);
-  }, [reduceMotion, targetDate, frameCount]);
+  }, [reduceMotion, targetDate]);
 
   useEffect(() => {
     if (hasExpired) onExpire(chapterId);
   }, [chapterId, hasExpired, onExpire]);
 
-  const freeLabel = <span className="manga-free-holo">¡Gratis En!</span>;
-  const frame = frames[frameIndex] ?? frames[0];
-  const visibleCopy = reduceMotion
-    ? <>{freeLabel} {countdownCopy}</>
-    : frame === 'price'
-      ? priceNode
-      : frame === 'label'
-        ? freeLabel
-        : countdownCopy;
-
-  /* El hueco mide siempre 104px para que quepa el aviso más largo. En móvil su
-     contenido se pega a la derecha, así el precio, el "¡Gratis En!" y la cuenta
-     atrás caen justo donde está el precio de las filas sin contador; en
-     escritorio el contenido sigue centrado dentro de ese hueco. */
   return (
     <span
-      className={`inline-flex h-8 w-[104px] shrink-0 items-center justify-end overflow-hidden whitespace-nowrap font-[Montserrat] text-[12px] font-semibold leading-none tracking-[-0.01em] md:justify-center ${isLight ? 'text-black' : 'text-white'}`}
+      className="manga-chapter-countdown"
       role="timer"
       aria-label={`¡Gratis en! ${countdownCopy}`}
       title={`¡Gratis en! ${countdownCopy}`}
     >
-      <span className={`relative inline-grid h-5 w-full items-center overflow-hidden ${reduceMotion ? 'min-w-0' : ''}`} aria-hidden="true">
-        <AnimatePresence initial={false} mode="wait">
-          <motion.span
-            key={reduceMotion ? 'reduced' : frame}
-            initial={reduceMotion ? false : { opacity: 0, y: 7 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduceMotion ? undefined : { opacity: 0, y: -7 }}
-            transition={{ duration: 0.24, ease: 'easeOut' }}
-            className={`${reduceMotion ? 'relative' : 'absolute inset-0'} flex items-center justify-end whitespace-nowrap tabular-nums md:justify-center`}
-          >
-            {visibleCopy}
-          </motion.span>
-        </AnimatePresence>
-      </span>
+      {reduceMotion ? (
+        <span className="flex flex-col items-center leading-3 tabular-nums" aria-hidden="true"><span>¡Gratis!</span>{countdownCopy}</span>
+      ) : (
+        <span className="relative h-5 w-full overflow-hidden" aria-hidden="true">
+          <AnimatePresence initial={false} mode="wait">
+            <motion.span
+              key={showLabel ? 'label' : 'countdown'}
+              initial={{ opacity: 0, y: 7 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -7 }}
+              transition={{ duration: 0.24, ease: 'easeOut' }}
+              className="absolute inset-0 flex items-center justify-center tabular-nums"
+            >
+              {showLabel ? '¡Gratis!' : countdownCopy}
+            </motion.span>
+          </AnimatePresence>
+        </span>
+      )}
     </span>
   );
 }
@@ -273,7 +255,7 @@ function ChapterThumbnail({ chapter }: { chapter: Chapter }) {
   }, [chapter.chapter_number, chapter.id, uploadedCover, useUploadedCover]);
 
   return (
-    <div className="relative flex h-[52px] w-[68px] items-center justify-center overflow-hidden rounded-md border border-white/10 bg-white/[0.04] shadow-[0_7px_16px_rgba(0,0,0,.18)] md:h-[58px] md:w-[74px]">
+    <div className="manga-chapter-thumbnail relative flex h-[52px] w-[68px] items-center justify-center overflow-hidden rounded-md border border-white/10 bg-white/[0.04] shadow-[0_7px_16px_rgba(0,0,0,.18)] md:h-[58px] md:w-[74px]">
       {imageUrl ? (
         <img
           src={imageUrl}
@@ -326,7 +308,7 @@ function ChapterEngagement({
     <span className="manga-chapter-engagement" aria-label={`${commentCount} comentarios y ${likeCount} me gusta`}>
       <button
         type="button"
-        className={`manga-chapter-engagement-item ${commentActive ? 'is-active' : ''}`}
+        className={`manga-chapter-engagement-item manga-chapter-comment-action ${commentActive ? 'is-active' : ''}`}
         title="Comentarios"
         aria-label="Comentarios del capítulo"
         aria-pressed={commentActive}
@@ -350,7 +332,7 @@ function ChapterEngagement({
   );
 }
 
-export const ChapterList = ({ chapters, purchasedChapterIds, userCoins, userInfo, onPurchaseSuccess, isLight = false, sortOrder = 'desc' }: ChapterListProps) => {
+export const ChapterList = ({ mangaId, chapters, purchasedChapterIds, userCoins, userInfo, onPurchaseSuccess, isLight = false, sortOrder = 'desc' }: ChapterListProps) => {
   const navigate = useNavigate();
 
   const [selectedChapter, setSelectedChapter] = useState<Chapter | null>(null);
@@ -434,13 +416,18 @@ export const ChapterList = ({ chapters, purchasedChapterIds, userCoins, userInfo
     return true;
   };
 
+  const openChapter = (chapter: Chapter, hash = '') => {
+    const readerChapter = createChapterMetadata(chapter.id, mangaId, chapter.chapter_number, chapter.title);
+    navigate(`/read/${chapter.id}${hash}`, { state: { readerChapter } });
+  };
+
   // --- LÓGICA DE CLIC ---
   const handleChapterClick = (chapter: Chapter) => {
     const locked = isChapterLocked(chapter);
 
     // Si el capítulo es GRATUITO → entrar directamente, sin login
     if (!locked) {
-      navigate(`/read/${chapter.id}`);
+      openChapter(chapter);
       return;
     }
 
@@ -468,7 +455,7 @@ export const ChapterList = ({ chapters, purchasedChapterIds, userCoins, userInfo
         setLocalUnlocked(prev => new Set(prev).add(String(selectedChapter.id)));
         onPurchaseSuccess();
         setIsModalOpen(false);
-        navigate(`/read/${selectedChapter.id}`);
+        openChapter(selectedChapter);
       } else if (result.message.includes("saldo") || result.message.includes("insuficiente")) {
         alert("Saldo insuficiente. Recarga tus monedas en mangamukai.com");
         setIsModalOpen(false);
@@ -502,11 +489,22 @@ export const ChapterList = ({ chapters, purchasedChapterIds, userCoins, userInfo
               const chapterId = String(chapter.id);
               const commentActive = (commentCounts[chapterId] || 0) > 0;
               const liked = likedChapterIds.has(chapterId);
+              const paidAccess = locked && (
+                <span className="manga-chapter-row-access flex shrink-0 flex-wrap items-center justify-center gap-1 whitespace-nowrap">
+                  {isFutureFree && (
+                    <PremiumUnlockTimer chapterId={chapter.id} targetDate={chapter.free_at!} onExpire={handleTimedUnlock} />
+                  )}
+                  <span title={`${chapter.price_coins} monedas`} className="manga-chapter-price shrink-0">
+                    <img src={chapterCoins} alt="" width={25} height={22} className="shrink-0 object-contain" />
+                    <span className="manga-chapter-price-amount">{chapter.price_coins}<span className="sr-only"> monedas</span></span>
+                  </span>
+                </span>
+              );
 
               return (
                 <div
                   key={chapter.id}
-                  className={`manga-chapter-row group relative grid w-full grid-cols-[68px_minmax(0,1fr)] items-center gap-x-3 overflow-hidden rounded-xl border border-white/[0.07] bg-black/30 px-4 py-3 text-left text-sm transition-all duration-200 md:grid-cols-[84px_minmax(0,1fr)_minmax(300px,auto)] md:gap-x-4 md:px-5 ${locked ? 'opacity-90 hover:opacity-100' : ''}`}
+                  className="manga-chapter-row group relative grid w-full grid-cols-[68px_minmax(0,1fr)] items-center gap-x-3 overflow-hidden rounded-xl border border-white/[0.07] bg-black/30 px-4 py-3 text-left text-sm transition-all duration-200 md:grid-cols-[84px_minmax(0,1fr)_minmax(300px,auto)] md:gap-x-4 md:px-5"
                 >
                   <button
                     type="button"
@@ -532,28 +530,10 @@ export const ChapterList = ({ chapters, purchasedChapterIds, userCoins, userInfo
                         <span>{formatChapterAge(chapter.created_at)}</span>
                       )}
                     </span>
-                    <div className="absolute inset-y-0 right-0 flex min-w-0 items-center justify-end gap-3 md:hidden">
-                      {locked ? (
-                        isFutureFree ? (
-                          <PremiumUnlockTimer
-                            chapterId={chapter.id}
-                            targetDate={chapter.free_at!}
-                            isLight={isLight}
-                            onExpire={handleTimedUnlock}
-                            priceNode={(
-                              <span className="manga-chapter-coin-value flex items-center gap-1 text-yellow-500">
-                                <DetailCoin3DIcon size={17} className="h-[17px] w-[17px] object-contain" /> {chapter.price_coins}
-                              </span>
-                            )}
-                          />
-                        ) : (
-                          <span className="manga-chapter-coin-value flex shrink-0 items-center gap-1 text-yellow-500">
-                            <DetailCoin3DIcon size={17} className="h-[17px] w-[17px] object-contain" /> {chapter.price_coins}
-                          </span>
-                        )
-                      ) : isPurchased ? (
-                        <span className="manga-chapter-purchased-status inline-flex shrink-0 items-center justify-center" aria-label="Comprado" title="Comprado">
-                          <BadgeCheck className="manga-chapter-purchased-icon" strokeWidth={2.3} />
+                    <div className="manga-chapter-row-compact absolute inset-y-0 right-0 flex min-w-0 items-center justify-end gap-3 md:hidden">
+                      {locked ? paidAccess : isPurchased ? (
+                        <span className="manga-chapter-purchased shrink-0" role="img" aria-label="Comprado" title="Comprado">
+                          <PurchasedIcon />
                         </span>
                       ) : (
                         <span className="manga-chapter-free-access shrink-0">Gratis</span>
@@ -562,42 +542,20 @@ export const ChapterList = ({ chapters, purchasedChapterIds, userCoins, userInfo
                         commentActive={commentActive}
                         commentCount={commentCounts[chapterId] || 0}
                         liked={liked}
-                        onToggleComment={() => navigate(`/read/${chapter.id}#comentarios`)}
+                        onToggleComment={() => openChapter(chapter, '#comentarios')}
                         likeCount={chapterLikes[chapterId] || 0}
                         onToggleLike={() => void toggleChapterAction(chapter.id)}
                       />
                     </div>
                   </div>
 
-                  <div className="pointer-events-none relative z-[1] hidden flex-nowrap items-center justify-end gap-4 whitespace-nowrap text-right md:flex">
-                    {locked ? (
-                      <span className="flex shrink-0 flex-nowrap items-center justify-end gap-3 whitespace-nowrap">
-                        {/* Hueco reservado siempre: así las filas con cuenta atrás
-                            y las que solo tienen PREMIUM quedan alineadas. */}
-                        <span className="flex w-[104px] shrink-0 items-center justify-end">
-                          {isFutureFree && (
-                            <PremiumUnlockTimer
-                              chapterId={chapter.id}
-                              targetDate={chapter.free_at!}
-                              isLight={isLight}
-                              onExpire={handleTimedUnlock}
-                            />
-                          )}
-                        </span>
-                        <span className="rounded border border-yellow-500/20 bg-yellow-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-widest text-yellow-400">
-                          Premium
-                        </span>
-                        <span className="manga-chapter-coin-value flex items-center gap-1.5 text-yellow-400">
-                          <DetailCoin3DIcon size={18} className="h-[18px] w-[18px] object-contain" /> {chapter.price_coins}
-                        </span>
-                        <LockKeyhole size={17} strokeWidth={1.8} className="manga-chapter-access-icon shrink-0" />
-                      </span>
-                    ) : (
-                      <span className="shrink-0">
+                  <div className="manga-chapter-row-details pointer-events-none relative z-[1] hidden flex-nowrap items-center justify-end gap-4 whitespace-nowrap text-right md:flex">
+                    {locked ? paidAccess : (
+                      <span className="manga-chapter-row-access shrink-0">
                         {isPurchased ? (
-                          <span className="manga-chapter-purchased-status inline-flex items-center justify-center gap-1.5" aria-label="Comprado" title="Comprado">
-                            <BadgeCheck className="manga-chapter-purchased-icon" strokeWidth={2.3} />
-                            <span className="font-[Montserrat] text-[11px] font-semibold">Comprado</span>
+                          <span className="manga-chapter-purchased justify-center" role="img" aria-label="Comprado" title="Comprado">
+                            <PurchasedIcon />
+                            <span>Comprado</span>
                           </span>
                         ) : (
                           <span className="manga-chapter-free-access">Gratis</span>
@@ -608,7 +566,7 @@ export const ChapterList = ({ chapters, purchasedChapterIds, userCoins, userInfo
                       commentActive={commentActive}
                       commentCount={commentCounts[chapterId] || 0}
                       liked={liked}
-                      onToggleComment={() => navigate(`/read/${chapter.id}#comentarios`)}
+                      onToggleComment={() => openChapter(chapter, '#comentarios')}
                       likeCount={chapterLikes[chapterId] || 0}
                       onToggleLike={() => void toggleChapterAction(chapter.id)}
                     />
@@ -621,10 +579,12 @@ export const ChapterList = ({ chapters, purchasedChapterIds, userCoins, userInfo
 
           {totalChapters > 5 && (
             <button
+              type="button"
               onClick={() => setShowAll(!showAll)}
-              className="manga-chapter-toggle mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-white/[0.07] bg-black/35 py-4 text-xs font-semibold text-white/40 transition-colors duration-300 hover:bg-black/50 hover:text-white/65"
+              aria-expanded={showAll}
+              className="manga-chapter-toggle mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-white/[0.07] bg-black/35 py-4 text-[15px] font-semibold text-white/65 transition-colors duration-300 hover:bg-black/50 hover:text-white"
             >
-              {showAll ? (<> <ChevronUp size={14} /> Mostrar menos </>) : (<> <ChevronDown size={14} /> Mostrar todos </>)}
+              {showAll ? <><ChevronUp size={18} /> Mostrar menos</> : <><ChevronDown size={18} /> Mostrar todos</>}
             </button>
           )}
         </div>

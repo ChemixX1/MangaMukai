@@ -2,7 +2,8 @@ import { useState, useEffect } from "react";
 import { Grid, Zap, Star } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useHomeData } from '../../context/HomeDataContext';
-import { MangaMetaBar, PaginationControls } from '../common';
+import { MangaMetaBar } from '../common';
+import { HomePagination } from './HomePagination';
 import { useChapterAccess } from '../../hooks/useChapterAccess';
 import { filterYouthMen } from '../../utils/youthFilter';
 
@@ -121,10 +122,7 @@ export const YouthLatest = () => {
         }
       `}</style>
 
-      {/* Fondo degradado azul sutil */}
-      <div className="absolute top-0 left-0 w-full h-32 bg-gradient-to-b from-[#00C2FF]/10 via-[#00C2FF]/5 to-transparent pointer-events-none"></div>
-
-      <div id="latest-youth-grid" className="desktop-content-shell w-full max-w-[1600px] scroll-mt-24 mx-auto px-4 md:px-6 lg:px-12 pt-6">
+      <div id="latest-youth-grid" className="desktop-content-shell home-popular-shell w-full max-w-[1600px] scroll-mt-24 mx-auto px-4 sm:px-5 lg:px-8 pt-6">
         
         {/* HEADER */}
         <div className="flex justify-between items-end mb-8">
@@ -232,11 +230,10 @@ export const YouthLatest = () => {
             ))}
         </div>
         {chapterAccessModal}
-        <PaginationControls
+        <HomePagination
           currentPage={currentPage}
           totalPages={totalPages}
           onPageChange={setCurrentPage}
-          accent="blue"
           scrollTargetId="latest-youth-grid"
         />
       </div>

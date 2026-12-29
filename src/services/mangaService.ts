@@ -1,5 +1,10 @@
 // src/services/mangaService.ts
 
+import { NAVIGATION_CACHE_TTL_MS, NAVIGATION_CACHE_MAX_SERIES } from '../utils/navigationCachePolicy';
+import { createPublicDataCache } from '../utils/publicDataCache';
+import { rememberMangaTitle } from './mangaTitles';
+import { rememberChapterMetadata } from './chapterMetadata';
+import { fetchData } from '../utils/fetchData';
 import type { WPManga, MangaCapitulo } from '../types/manga';
 import { MANGAMUKAI_API, WORDPRESS_POSTS_API } from '../config/api';
 
@@ -10,10 +15,75 @@ import { MANGAMUKAI_API, WORDPRESS_POSTS_API } from '../config/api';
 const API_URL = WORDPRESS_POSTS_API;
 const MM_API = MANGAMUKAI_API;
 const CATALOG_CACHE_TTL = 5 * 60 * 1000;
-const CATALOG_SESSION_CACHE_KEY = 'mangamukai:catalog-cache:v1';
+const CATALOG_SESSION_CACHE_KEY = 'mangamukai:catalog-cache:v2';
+export const MANGA_OUTAGE_RETRY_MS = 15_000;
+
+type MangaListOptions = { throwOnError?: boolean };
+
+const fetchMangaJson = async <T>(url: string, options?: RequestInit): Promise<T> => {
+  const response = await fetchData(url, options);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return await response.json() as T;
+};
+
+const fetchMangaList = async (url: string, options?: RequestInit) => {
+  const data = await fetchMangaJson<{ success?: boolean; mangas?: unknown[] } | null>(url, options);
+  if (data?.success !== true || !Array.isArray(data.mangas)) {
+    throw new Error('Respuesta de mangas inválida');
+  }
+  return data.mangas.map(mapearMangaCatalog);
+};
+
+const mangaListWithFallback = (
+  request: Promise<MangaCapitulo[]>,
+  { throwOnError = false }: MangaListOptions,
+  operation: string,
+) => {
+  if (throwOnError) return request;
+  return request.catch((error) => {
+    console.error(`Error ${operation}:`, error);
+    return [];
+  });
+};
+
+export const checkMangaCatalog = async (signal: AbortSignal): Promise<boolean> => {
+  const data = await fetchMangaJson<{ success?: boolean; total?: number } | null>(
+    `${MM_API}/catalog?_fields=success,total`, { cache: 'no-store', signal },
+  );
+  return data?.success === true && typeof data.total === 'number';
+};
 
 let catalogCache: { data: MangaCapitulo[]; expiresAt: number } | null = null;
 let catalogRequest: Promise<MangaCapitulo[]> | null = null;
+const knownMangas = new Map<string, { manga: MangaCapitulo; expiresAt: number }>();
+
+/** Public home metadata is enough to paint the detail while it refreshes. */
+export const peekKnownManga = (id: string): MangaCapitulo | undefined => {
+  const detail = mangaDetailsCache.peek(id);
+  if (detail) return detail;
+  const known = knownMangas.get(id);
+  if (known && known.expiresAt > Date.now()) return known.manga;
+  knownMangas.delete(id);
+  if (!catalogCache) catalogCache = readCatalogSessionCache();
+  if (catalogCache && catalogCache.expiresAt > Date.now()) return catalogCache.data.find(manga => String(manga.id) === id);
+};
+
+/** Reuse Home's catalog and visible lists without waiting for another request. */
+export const peekKnownMangas = (): MangaCapitulo[] => {
+  if (!catalogCache) catalogCache = readCatalogSessionCache();
+  const now = Date.now();
+  const mangas = new Map<string, MangaCapitulo>();
+  if (catalogCache && catalogCache.expiresAt > now) {
+    for (const manga of catalogCache.data) mangas.set(String(manga.id), manga);
+  }
+  for (const [id, entry] of knownMangas) {
+    if (entry.expiresAt > now) mangas.set(id, entry.manga);
+    else knownMangas.delete(id);
+  }
+  return [...mangas.values()].map(manga => ({
+    ...manga, chapterCount: manga.chapterCount ?? getCachedSeriesChapterCount(manga.eroSeri || manga.id) ?? undefined,
+  }));
+};
 
 const readCatalogSessionCache = () => {
   if (typeof window === 'undefined') return null;
@@ -28,9 +98,16 @@ const readCatalogSessionCache = () => {
       return null;
     }
 
+    parsed.data.forEach(manga => {
+      rememberMangaTitle(manga.id, manga.titulo);
+      manga.capitulosRecientes?.forEach(chapter => {
+        if (Number(chapter.id) > 0) rememberMangaTitle(chapter.id, manga.titulo);
+        rememberChapterMetadata(chapter.id, manga.eroSeri || manga.id, chapter.numero);
+      });
+    });
     return { data: parsed.data, expiresAt: parsed.expiresAt };
   } catch {
-    window.sessionStorage.removeItem(CATALOG_SESSION_CACHE_KEY);
+    try { window.sessionStorage.removeItem(CATALOG_SESSION_CACHE_KEY); } catch { /* almacenamiento no disponible */ }
     return null;
   }
 };
@@ -62,7 +139,7 @@ const IMAGEN_DEFAULT = 'https://placehold.co/300x450/1a1a1a/FFF?text=Sin+Portada
 const CAMPOS_SOLICITADOS = [
   'id', 'date', 'title', 'excerpt', 'categories', 'featured_media', '_embedded', '_links',
   'ero_seri', 'ero_chapter', 'ero_chaptertitle',
-  'myCRED_sell_content', 'mm_chapter_info', 'wpb_post_views_count', 'manga_cover', 'manga_description', 'manga_tags'
+  'myCRED_sell_content', 'mm_chapter_info', 'wpb_post_views_count', 'mm_original_cover', 'manga_cover', 'manga_description', 'manga_tags'
 ].join(',');
 
 /**
@@ -77,21 +154,14 @@ const EMBED_PORTADA = '_embed=wp:featuredmedia';
 // ---------------------------------------------------------------------------
 
  
-const obtenerPortadaReal = (item: any): string => {
-  // First, check if the true manga cover was exposed by the backend patch
-  if (item.manga_cover) {
-    return item.manga_cover;
-  }
-
-  if (item._embedded?.['wp:featuredmedia']?.[0]) {
-    const media = item._embedded['wp:featuredmedia'][0];
-    // sizes puede estar vacío {}, usar source_url directamente
-    return media.media_details?.sizes?.full?.source_url
-      || media.media_details?.sizes?.large?.source_url
-      || media.source_url
-      || IMAGEN_DEFAULT;
-  }
-  return IMAGEN_DEFAULT;
+const obtenerPortadaReal = (item: WPManga): string => {
+  const media = item._embedded?.['wp:featuredmedia']?.[0];
+  return item.mm_original_cover
+    || item.manga_cover
+    || media?.media_details?.sizes?.full?.source_url
+    || media?.source_url
+    || media?.media_details?.sizes?.large?.source_url
+    || IMAGEN_DEFAULT;
 };
 
 const limpiarDescripcion = (html: string): string => {
@@ -114,6 +184,11 @@ const limpiarTitulo = (titulo: string): string => {
  
 const mapearManga = (item: any, limpiarTit = true): MangaCapitulo => {
   const titulo = item.title?.rendered || '';
+  if (item.ero_seri) {
+    rememberMangaTitle(item.id, limpiarTitulo(titulo));
+    rememberMangaTitle(item.ero_seri, limpiarTitulo(titulo));
+    rememberChapterMetadata(item.id, item.ero_seri, item.ero_chapter, titulo);
+  }
   const myCred = item.myCRED_sell_content;
   const esGratis = !myCred || myCred.status === 'disabled' || myCred.price === 0;
 
@@ -183,7 +258,13 @@ const mapearMangaCatalog = (item: any): MangaCapitulo => {
       ? [{ id: item.firstChapterId, numero: '1', esGratis: !!item.esGratis, fecha: item.fecha }]
       : [];
 
-  return {
+  rememberMangaTitle(item.id, item.titulo);
+  for (const chapter of caps) {
+    if (Number(chapter.id) > 0) rememberMangaTitle(chapter.id, item.titulo);
+    rememberChapterMetadata(chapter.id, item.id, chapter.numero);
+  }
+
+  const manga: MangaCapitulo = {
     id:          item.id,
     titulo:      item.titulo,
     portada:     item.portada,
@@ -197,15 +278,24 @@ const mapearMangaCatalog = (item: any): MangaCapitulo => {
     genero,
     eroSeri:     item.id,
     status:      item.status || '',
-    totalViews:  item.totalViews || 0,
+    totalViews:  typeof item.totalViews === 'number' && Number.isFinite(item.totalViews) && item.totalViews >= 0
+      ? item.totalViews : peekKnownManga(String(item.id))?.totalViews,
     rawFecha:    item.fecha || '',
     tituloOriginal: item.titulo_original || '',
     fechaManga:  item.fecha_manga || '',
     studio:      item.studio || '',
+    author:      item.author || '',
     platform:    item.platform || '',
     publishedAt: item.published_at || item.fecha || '',
+    firstChapterId: Number(item.firstChapterId) || undefined,
+    chapterCount: typeof item.chapterCount === 'number' ? item.chapterCount : undefined,
     capitulosRecientes: caps,
   };
+  const key = String(manga.id);
+  knownMangas.delete(key);
+  knownMangas.set(key, { manga, expiresAt: Date.now() + CATALOG_CACHE_TTL });
+  while (knownMangas.size > 512) knownMangas.delete(knownMangas.keys().next().value!);
+  return manga;
 };
 
 // ---------------------------------------------------------------------------
@@ -216,13 +306,8 @@ export const getUltimosCapitulos = async (): Promise<MangaCapitulo[]> => {
   if (catalogCache && catalogCache.expiresAt > Date.now()) return catalogCache.data;
   if (catalogRequest) return catalogRequest;
 
-  catalogRequest = fetch(`${MM_API}/catalog`)
-    .then(async (res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: { success?: boolean; mangas?: unknown[] } = await res.json();
-      if (!data.success || !Array.isArray(data.mangas)) return [];
-
-      const mangas = data.mangas.map(mapearMangaCatalog);
+  catalogRequest = fetchMangaList(`${MM_API}/catalog`)
+    .then((mangas) => {
       if (mangas.length > 0) {
         const nextCache = {
           data: mangas,
@@ -252,7 +337,7 @@ export const getUltimosCapitulos = async (): Promise<MangaCapitulo[]> => {
 // ---------------------------------------------------------------------------
 export const getLatestMenMangas = async (): Promise<MangaCapitulo[]> => {
   try {
-    const res = await fetch(`${API_URL}?${EMBED_PORTADA}&per_page=60&_fields=${CAMPOS_SOLICITADOS}`);
+    const res = await fetchData(`${API_URL}?${EMBED_PORTADA}&per_page=60&_fields=${CAMPOS_SOLICITADOS}`);
     if (!res.ok) throw new Error('Error API');
     const data: WPManga[] = await res.json();
 
@@ -288,15 +373,14 @@ export const getLatestMenMangas = async (): Promise<MangaCapitulo[]> => {
 // ---------------------------------------------------------------------------
 // 5. NUEVOS LANZAMIENTOS
 // ---------------------------------------------------------------------------
-export const getNewReleases = async (): Promise<MangaCapitulo[]> => {
+export const getNewReleases = async ({ throwOnError = false }: MangaListOptions = {}): Promise<MangaCapitulo[]> => {
   try {
     // 12 posts bastan: se recortan a 5 series distintas y de ahí para abajo la
     // respuesta pesa menos de la mitad. La API no manda cabeceras de caché, así
     // que ni `no-store` ni el parámetro anti-caché aportaban frescura.
     const url = `${API_URL}?${EMBED_PORTADA}&per_page=12&orderby=date&order=desc&_fields=${CAMPOS_SOLICITADOS}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Error API: ${res.status}`);
-    const rawData: WPManga[] = await res.json();
+    const rawData = await fetchMangaJson<WPManga[]>(url);
+    if (!Array.isArray(rawData)) throw new Error('Respuesta de lanzamientos inválida');
 
     const seriesVistas = new Set<number>();
     const unicos: WPManga[] = [];
@@ -314,6 +398,7 @@ export const getNewReleases = async (): Promise<MangaCapitulo[]> => {
 
     return unicos.map((item) => mapearManga(item));
   } catch (error) {
+    if (throwOnError) throw error;
     console.error('Error getNewReleases:', error);
     return [];
   }
@@ -322,19 +407,34 @@ export const getNewReleases = async (): Promise<MangaCapitulo[]> => {
 // ---------------------------------------------------------------------------
 // 6. MANGA POR ID (post type 'manga' — usa endpoint propio)
 // ---------------------------------------------------------------------------
-export const getMangaById = async (id: number | string): Promise<MangaCapitulo | null> => {
+const mangaDetailsCache = createPublicDataCache<MangaCapitulo | null>({
+  ttlMs: 60 * 1000,
+  maxEntries: 24,
+  shouldCache: item => item !== null,
+});
+
+export const getMangaById = (id: number | string): Promise<MangaCapitulo | null> => mangaDetailsCache.load(String(id), async () => {
   try {
-    const res = await fetch(`${MM_API}/manga/${id}`);
+    const known = peekKnownManga(String(id));
+    const res = await fetchData(`${MM_API}/manga/${id}`);
     if (!res.ok) return null;
-     
+
     const item: any = await res.json();
     if (!item.success) return null;
-    return mapearMangaCatalog(item);
+    const mapped = mapearMangaCatalog(item);
+    return {
+      ...mapped,
+      firstChapterId: mapped.firstChapterId ?? known?.firstChapterId,
+      chapterCount: mapped.chapterCount ?? known?.chapterCount ?? getCachedSeriesChapterCount(id) ?? undefined,
+
+      tipo: typeof item.tipo === 'string' ? item.tipo.trim() : '',
+      totalViews: mapped.totalViews ?? known?.totalViews,
+    };
   } catch (error) {
     console.error('Error getMangaById:', error);
     return null;
   }
-};
+});
 
 // ---------------------------------------------------------------------------
 // CHAPTER INTERFACES (compartido con ChapterList)
@@ -380,7 +480,7 @@ export const getChapterPreviewImage = async (
   if (pending) return pending;
 
   const fetchPreview = async (accessToken?: string | null): Promise<string | null> => {
-    const response = await fetch(`${MM_API}/chapters/content?id=${chapterId}`, accessToken ? {
+    const response = await fetchData(`${MM_API}/chapters/content?id=${chapterId}`, accessToken ? {
       headers: { Authorization: `Bearer ${accessToken}` },
     } : undefined);
     if (!response.ok) return null;
@@ -391,7 +491,7 @@ export const getChapterPreviewImage = async (
   };
 
   const fetchPublicWordPressPreview = async (): Promise<string | null> => {
-    const response = await fetch(`${API_URL}/${chapterId}?_fields=content,aioseo_head_json,yoast_head_json`);
+    const response = await fetchData(`${API_URL}/${chapterId}?_fields=content,aioseo_head_json,yoast_head_json`);
     if (!response.ok) return null;
 
     const data = await response.json() as {
@@ -455,35 +555,37 @@ export const getChapterPreviewImage = async (
 /* Los listados piden la lista de capítulos de cada ficha visible: dos secciones
    de la misma página y el paso de página repiten muchas series, así que la
    respuesta se guarda y las peticiones simultáneas comparten la misma promesa. */
-const seriesChaptersCache = new Map<string, SeriesChapter[]>();
-const seriesChaptersRequests = new Map<string, Promise<SeriesChapter[]>>();
+const seriesChaptersCache = createPublicDataCache<SeriesChapter[]>({
+  ttlMs: NAVIGATION_CACHE_TTL_MS,
+  maxEntries: NAVIGATION_CACHE_MAX_SERIES,
+});
 
-export const getChaptersBySeries = async (eroSeri: number | string): Promise<SeriesChapter[]> => {
-  const key = String(eroSeri);
-  const cached = seriesChaptersCache.get(key);
-  if (cached) return cached;
+export const peekSeriesChapters = (id: number | string) => seriesChaptersCache.peek(String(id));
 
-  const pending = seriesChaptersRequests.get(key);
-  if (pending) return pending;
+export const getCachedSeriesChapterCount = (id: number | string): number | undefined => {
+  const chapters = peekSeriesChapters(id);
+  return chapters ? new Set(chapters.map(chapter => chapter.id)).size : undefined;
+};
 
-  const request = fetch(`${MM_API}/series/${key}/chapters`)
-    .then(async (res) => {
-      if (!res.ok) return [];
-      const data = await res.json();
-      const chapters = data.success ? (data.chapters as SeriesChapter[]) : [];
-      if (chapters.length > 0) seriesChaptersCache.set(key, chapters);
-      return chapters;
-    })
-    .catch((error) => {
-      console.error('Error getChaptersBySeries:', error);
-      return [] as SeriesChapter[];
-    })
-    .finally(() => {
-      seriesChaptersRequests.delete(key);
-    });
-
-  seriesChaptersRequests.set(key, request);
-  return request;
+export const getChaptersBySeries = async (
+  id: number | string,
+  { throwOnError = false } = {},
+): Promise<SeriesChapter[]> => {
+  const key = String(id);
+  const request = seriesChaptersCache.load(key, async () => {
+    const response = await fetchData(`${MM_API}/series/${encodeURIComponent(key)}/chapters`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (!data.success || !Array.isArray(data.chapters)) throw new Error('Respuesta de capítulos inválida');
+    const chapters = data.chapters as SeriesChapter[];
+    for (const chapter of chapters) rememberChapterMetadata(chapter.id, key, chapter.chapter_number, chapter.title);
+    return chapters;
+  });
+  if (throwOnError) return request;
+  return request.catch(error => {
+    console.error('Error getChaptersBySeries:', error);
+    return [];
+  });
 };
 
 // ---------------------------------------------------------------------------
@@ -523,14 +625,10 @@ const getPopularByViews = async (
 
   const endpoint = audience === 'women' ? 'popular-women' : 'popular-men';
   const refreshQuery = forceRefresh ? `&refresh=1&t=${Date.now()}` : '';
-  const request = fetch(`${MM_API}/${endpoint}?period=${period}${refreshQuery}`, {
+  const request = fetchMangaList(`${MM_API}/${endpoint}?period=${period}${refreshQuery}`, {
     cache: forceRefresh ? 'no-store' : 'default',
   })
-    .then(async (res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: { success?: boolean; mangas?: unknown[] } = await res.json();
-      if (!data.success || !Array.isArray(data.mangas)) return [];
-      const mapped = data.mangas.map(mapearMangaCatalog);
+    .then((mapped) => {
       if (mapped.length > 0) {
         popularCache[audience].set(period, {
           data: mapped,
@@ -538,10 +636,6 @@ const getPopularByViews = async (
         });
       }
       return mapped;
-    })
-    .catch((error) => {
-      console.error(`Error getPopular${audience === 'women' ? 'Women' : 'Men'}ByViews:`, error);
-      return [];
     })
     .finally(() => {
       if (popularRequests[audience].get(period) === request) {
@@ -555,44 +649,28 @@ const getPopularByViews = async (
 
 export const getPopularWomenByViews = async (
   period: PopularPeriod = 'historical',
-  forceRefresh = true
-): Promise<MangaCapitulo[]> => getPopularByViews('women', period, forceRefresh);
+  forceRefresh = true,
+  options: MangaListOptions = {},
+): Promise<MangaCapitulo[]> => mangaListWithFallback(
+  getPopularByViews('women', period, forceRefresh), options, 'getPopularWomenByViews',
+);
 
 export const getPopularMenByViews = async (
   period: PopularPeriod = 'historical',
-  forceRefresh = true
-): Promise<MangaCapitulo[]> => getPopularByViews('men', period, forceRefresh);
+  forceRefresh = true,
+  options: MangaListOptions = {},
+): Promise<MangaCapitulo[]> => mangaListWithFallback(
+  getPopularByViews('men', period, forceRefresh), options, 'getPopularMenByViews',
+);
 
 // ---------------------------------------------------------------------------
 // 11. ÚLTIMAS ACTUALIZACIONES MUJERES con datos de capítulo
 // ---------------------------------------------------------------------------
-export const getLatestWomenUpdates = async (limit = 18): Promise<MangaCapitulo[]> => {
-  try {
-    const res = await fetch(`${MM_API}/latest-women?limit=${limit}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-     
-    const data: any = await res.json();
-    if (!data.success || !Array.isArray(data.mangas)) return [];
-    return data.mangas.map(mapearMangaCatalog);
-  } catch (error) {
-    console.error('Error getLatestWomenUpdates:', error);
-    return [];
-  }
-};
+export const getLatestWomenUpdates = (limit = 18, options: MangaListOptions = {}): Promise<MangaCapitulo[]> =>
+  mangaListWithFallback(fetchMangaList(`${MM_API}/latest-women?limit=${limit}`), options, 'getLatestWomenUpdates');
 
-export const getLatestMenUpdates = async (limit = 18): Promise<MangaCapitulo[]> => {
-  try {
-    const res = await fetch(`${MM_API}/latest-men?limit=${limit}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-     
-    const data: any = await res.json();
-    if (!data.success || !Array.isArray(data.mangas)) return [];
-    return data.mangas.map(mapearMangaCatalog);
-  } catch (error) {
-    console.error('Error getLatestMenUpdates:', error);
-    return [];
-  }
-};
+export const getLatestMenUpdates = (limit = 18, options: MangaListOptions = {}): Promise<MangaCapitulo[]> =>
+  mangaListWithFallback(fetchMangaList(`${MM_API}/latest-men?limit=${limit}`), options, 'getLatestMenUpdates');
 
 // ---------------------------------------------------------------------------
 // 13. MANGAS RELACIONADOS (por géneros + visitas)
@@ -608,19 +686,30 @@ export interface RelatedManga {
   chapterCount?: number;
 }
 
-export const getRelatedMangas = async (mangaId: number | string, limit = 10): Promise<RelatedManga[]> => {
+const relatedMangasCache = createPublicDataCache<RelatedManga[]>({
+  ttlMs: 5 * 60 * 1000,
+  maxEntries: 24,
+  shouldCache: items => items.length > 0,
+});
+
+export const peekRelatedMangas = (mangaId: number | string, limit = 18): RelatedManga[] | undefined =>
+  relatedMangasCache.peek(`${mangaId}:${limit}`);
+
+export const getRelatedMangas = (mangaId: number | string, limit = 10): Promise<RelatedManga[]> => relatedMangasCache.load(`${mangaId}:${limit}`, async () => {
   try {
-    const res = await fetch(`${MM_API}/related/${mangaId}?limit=${limit}`);
+    const res = await fetchData(`${MM_API}/related/${mangaId}?limit=${limit}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-     
+
     const data: any = await res.json();
     if (!data.success || !Array.isArray(data.mangas)) return [];
-    return data.mangas as RelatedManga[];
+    const mangas = data.mangas as RelatedManga[];
+    mangas.forEach(manga => rememberMangaTitle(manga.id, manga.titulo));
+    return mangas;
   } catch (error) {
     console.error('Error getRelatedMangas:', error);
     return [];
   }
-};
+});
 
 // ---------------------------------------------------------------------------
 // 12. REGISTRAR VISITA A CAPÍTULO

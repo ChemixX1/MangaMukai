@@ -1,3 +1,4 @@
+import { fetchData } from '../utils/fetchData';
 import { MANGAMUKAI_API } from '../config/api';
 import { clearStoredAuth, getStoredToken } from './authService';
 
@@ -59,7 +60,7 @@ const ensureAuthorized = (response: Response) => {
 };
 
 export const getFriendsOverview = async (): Promise<FriendsOverview> => {
-  const response = await fetch(`${MANGAMUKAI_API}/friends`, {
+  const response = await fetchData(`${MANGAMUKAI_API}/friends`, {
     credentials: 'include',
     headers: authHeaders(),
   });
@@ -77,7 +78,7 @@ export const getFriendsOverview = async (): Promise<FriendsOverview> => {
 };
 
 export const searchFriendUsers = async (query: string): Promise<FriendUser[]> => {
-  const response = await fetch(`${MANGAMUKAI_API}/friends/search?q=${encodeURIComponent(query.trim())}`, {
+  const response = await fetchData(`${MANGAMUKAI_API}/friends/search?q=${encodeURIComponent(query.trim())}`, {
     credentials: 'include',
     headers: authHeaders(),
   });

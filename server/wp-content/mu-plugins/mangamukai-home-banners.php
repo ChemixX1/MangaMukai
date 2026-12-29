@@ -333,8 +333,8 @@ function mm_banner_all(): array {
         // Imagen de PC: primero la del selector y, si no hay, la destacada
         // (asi siguen funcionando los banners creados antes de tener dos cajas).
         $desktop_id = (int) get_post_meta($post->ID, '_mm_banner_desktop_id', true);
-        $image = $desktop_id ? wp_get_attachment_image_url($desktop_id, 'full') : '';
-        if (!$image) $image = get_the_post_thumbnail_url($post, 'full');
+        $image = mm_original_attachment_url($desktop_id ?: (int) get_post_thumbnail_id($post));
+        if (!$image && $desktop_id) $image = mm_original_attachment_url((int) get_post_thumbnail_id($post));
         if (!$image) continue; // Un banner sin imagen no se publica.
 
         $mobile_id = (int) get_post_meta($post->ID, '_mm_banner_mobile_id', true);
@@ -345,7 +345,7 @@ function mm_banner_all(): array {
             'id'          => (int) $post->ID,
             'title'       => (string) get_the_title($post),
             'image'       => (string) $image,
-            'imageMobile' => $mobile_id ? (string) wp_get_attachment_image_url($mobile_id, 'full') : '',
+            'imageMobile' => mm_original_attachment_url($mobile_id),
             'link'        => $link,
             'buttonLabel' => $label !== '' ? $label : 'Ver mas',
             'showButton'  => get_post_meta($post->ID, '_mm_banner_button_show', true) === '1' && $link !== '',

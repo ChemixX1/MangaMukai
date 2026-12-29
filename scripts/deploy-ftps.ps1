@@ -4,9 +4,8 @@
 
 .DESCRIPTION
   BanaHosting no permite SSH externo en hosting compartido, asi que el canal de
-  despliegue es FTPS. Este script compila el frontend (npm run build, que ademas
-  copia server/ dentro de dist/) y sube todo el arbol de dist/ a la raiz de la
-  cuenta FTP, que debe estar enjaulada en public_html.
+  despliegue es FTPS. Este script compila y sube el frontend a public_html.
+  WordPress y las reglas del servidor se administran directamente en el hosting.
 
   La credencial se lee de un XML de PowerShell cifrado con DPAPI (solo tu usuario
   de Windows puede descifrarlo). Nunca se escribe la contrasena en texto plano ni
@@ -54,6 +53,26 @@ if (-not $NoBuild) {
 if (-not (Test-Path (Join-Path $dist "index.html"))) {
   throw "No existe dist/index.html. Corre el build primero (sin -NoBuild)."
 }
+
+# Subir los recursos antes de publicar el index que los referencia.
+$files = Get-ChildItem -LiteralPath $dist -Recurse -File -Force | Sort-Object @{Expression={
+  if ($_.FullName -eq (Join-Path $dist 'index.html')) { 2 }
+  elseif ($_.FullName.StartsWith((Join-Path $dist 'assets') + [IO.Path]::DirectorySeparatorChar)) { 0 }
+  else { 1 }
+}}, FullName
+$serverFile = $files | Where-Object {
+  $_.Name -eq '.htaccess' -or $_.Extension -eq '.php' -or
+    $_.FullName.Substring($dist.Length + 1) -match '^(wp-admin|wp-content|wp-includes|backend-patches)[\\/]'
+} | Select-Object -First 1
+if ($serverFile) {
+  throw "dist contiene archivos del servidor. Ejecuta npm run build para generar el frontend antes de desplegar."
+}
+
+if ($DryRun) {
+  $files | ForEach-Object { Write-Host ("  [dry] " + $_.FullName.Substring($dist.Length + 1).Replace('\','/')) }
+  return
+}
+
 if (-not (Test-Path $CredPath)) {
   throw "No existe la credencial: $CredPath`nCreala con:`n  `$c = Get-Credential -UserName 'deploy@mangamukai.com'`n  `$c | Export-Clixml '$CredPath'"
 }
@@ -65,13 +84,6 @@ $tmp  = [System.IO.Path]::GetTempFileName()
 [System.IO.File]::WriteAllText($tmp, $cfg, (New-Object System.Text.UTF8Encoding $false))
 
 try {
-  # Publicar el shell solo cuando todos sus assets y endpoints esten disponibles.
-  $files = Get-ChildItem -LiteralPath $dist -Recurse -File -Force | Sort-Object @{Expression={
-    if ($_.FullName -eq (Join-Path $dist 'index.html')) { 3 }
-    elseif ($_.FullName -eq (Join-Path $dist '.htaccess')) { 2 }
-    elseif ($_.FullName.StartsWith((Join-Path $dist 'assets') + [IO.Path]::DirectorySeparatorChar)) { 0 }
-    else { 1 }
-  }}, FullName
   Write-Host ("==> {0} archivos -> ftps://{1}/  (raiz = public_html)" -f $files.Count, $FtpHost) -ForegroundColor Cyan
 
   $ok = 0; $fail = 0; $failed = @()
@@ -79,8 +91,6 @@ try {
     $rel = $f.FullName.Substring($dist.Length).TrimStart('\','/').Replace('\','/')
     $enc = ($rel -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
     $url = "ftp://$FtpHost/$enc"
-    if ($DryRun) { Write-Host "  [dry] $rel"; continue }
-
     & curl.exe -s -S -K $tmp --retry 2 --ftp-create-dirs -T $f.FullName $url
     if ($LASTEXITCODE -eq 0) {
       $ok++
@@ -92,10 +102,8 @@ try {
     }
   }
 
-  if (-not $DryRun) {
-    Write-Host ("==> Subidos: {0}  Fallidos: {1}" -f $ok, $fail) -ForegroundColor Green
-    if ($fail -gt 0) { $failed | ForEach-Object { Write-Host "   - $_" -ForegroundColor Red }; exit 1 }
-  }
+  Write-Host ("==> Subidos: {0}  Fallidos: {1}" -f $ok, $fail) -ForegroundColor Green
+  if ($fail -gt 0) { $failed | ForEach-Object { Write-Host "   - $_" -ForegroundColor Red }; exit 1 }
 } finally {
   Remove-Item $tmp -Force -ErrorAction SilentlyContinue
 }

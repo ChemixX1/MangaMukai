@@ -9,7 +9,6 @@
 @media (min-width: 1024px) {
   :root {
     --desktop-layout-width: 1366px;
-    --desktop-layout-gutter: 3rem;
     --home-popular-layout-width: 1480px;
   }
 
@@ -22,22 +21,6 @@
 
   .desktop-content-shell.home-popular-shell {
     max-width: min(100vw, var(--home-popular-layout-width)) !important;
-  }
-
-  /* El hero mantiene la misma composicion en monitores 16:9 y 16:10. */
-  .home-hero-layout {
-    max-width: var(--desktop-layout-width);
-    gap: 2rem;
-    padding-left: 4rem;
-    padding-right: var(--desktop-layout-gutter);
-  }
-
-  .home-hero-info {
-    width: 45%;
-  }
-
-  .home-hero-cards {
-    width: 50%;
   }
 
   /* Iguala el bloque de texto juvenil con el ancho util del hero. */

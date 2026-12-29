@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useLayoutEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { BookOpen, Bookmark, Eye, Star, UserRound } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Link } from "react-router-dom";
@@ -7,6 +8,7 @@ import { useHomeData } from '../../context/HomeDataContext';
 import { useSavedMangas } from '../../hooks/useSavedMangas';
 import { buildViewsIndex, withKnownViews } from '../../utils/seriesViews';
 import { filterYouthMen } from '../../utils/youthFilter';
+import { useHomeMenBackdropTarget } from './HomePageFrame';
 
 interface Manga {
   id: number | string;
@@ -110,6 +112,7 @@ export const LatestUpdates = () => {
   const [isPaused, setIsPaused] = useState<boolean>(false);
 
   const { isSaved, toggle: toggleSaved } = useSavedMangas();
+  const menBackdropTarget = useHomeMenBackdropTarget();
   const activeItem = items && items.length > 0 ? items[currentIndex] : null;
   // Guardado real: mismo estado que la ficha y la página de guardados.
   const isBookmarked = activeItem ? isSaved(activeItem.id) : false;
@@ -148,6 +151,26 @@ export const LatestUpdates = () => {
   if (loading) return null;
   if (items.length === 0) return null;
 
+  const menBackdropContent = (
+    <div className={`${menBackdropTarget ? 'absolute inset-0 bg-[#0a0a0a]' : 'home-men-backdrop absolute inset-x-0 bottom-0 top-[70px] bg-[#0a0a0a] md:top-24'} home-theme-backdrop-base pointer-events-none z-0 overflow-hidden`}>
+       <AnimatePresence initial={false} mode="popLayout">
+        {activeItem && (
+          <motion.div
+            key={activeItem.id}
+            initial={{ opacity: 0 }} 
+            animate={{ opacity: 1 }} 
+            exit={{ opacity: 0 }} 
+            transition={{ duration: 1 }} 
+            className="absolute inset-0"
+          >
+            <img src={activeItem.backgroundHero} alt="" className="home-hero-backdrop-image home-men-backdrop-image home-theme-backdrop-image h-full w-full object-cover" />
+            <div aria-hidden="true" className={`${menBackdropTarget ? 'home-hero-theme-scrim' : 'home-section-theme-scrim'} absolute inset-0`} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+
   return (
     <section
       className="home-men-showcase relative w-full min-h-[960px] sm:min-h-[1040px] md:min-h-[1080px] lg:min-h-[850px] lg:h-[850px] overflow-hidden bg-transparent text-white font-sans flex flex-col"
@@ -175,23 +198,7 @@ export const LatestUpdates = () => {
       </div>
 
       {/* 2. BACKGROUND */}
-      <div className="home-men-backdrop home-theme-backdrop-base pointer-events-none absolute inset-x-0 bottom-0 top-[70px] z-0 overflow-hidden bg-[#0a0a0a] md:top-24">
-         <AnimatePresence initial={false} mode="popLayout">
-          {activeItem && (
-            <motion.div
-              key={activeItem.id}
-              initial={{ opacity: 0 }} 
-              animate={{ opacity: 1 }} 
-              exit={{ opacity: 0 }} 
-              transition={{ duration: 1 }} 
-              className="absolute inset-0"
-            >
-              <img src={activeItem.backgroundHero} alt="" className="home-hero-backdrop-image home-men-backdrop-image home-theme-backdrop-image h-full w-full object-cover" />
-              <div aria-hidden="true" className="home-section-theme-scrim absolute inset-0" />
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+      {menBackdropTarget ? createPortal(menBackdropContent, menBackdropTarget) : menBackdropContent}
 
       {/* 3. CONTENIDO PRINCIPAL */}
       <div className="desktop-content-shell container relative z-10 mx-auto flex flex-grow flex-col items-center gap-0 px-6 pt-20 sm:gap-5 sm:px-4 sm:pt-[70px] md:gap-8 md:px-6 md:pt-28 lg:flex-row lg:pt-20">
@@ -231,9 +238,9 @@ export const LatestUpdates = () => {
                     <FittingTagRow tags={activeItem.tags} />
                   </div>
                   
-                  <div className="!mt-9 flex flex-wrap justify-center gap-3 sm:!mt-8 sm:justify-start md:gap-4">
-                      <Link to={`/manga/${activeItem.id}`}>
-                          <button className="px-5 py-3 md:px-8 md:py-3.5 bg-blue-600 hover:bg-blue-700 text-white text-sm md:text-base font-bold rounded-lg flex items-center gap-2 transition-all shadow-lg shadow-blue-900/20 active:scale-95">
+                  <div className="!mt-9 mx-auto grid w-full max-w-[380px] grid-cols-2 gap-3 font-montserrat sm:mx-0 sm:!mt-8 md:gap-4">
+                      <Link to={`/manga/${activeItem.id}`} className="block w-full font-montserrat">
+                          <button className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-3 font-montserrat text-sm font-bold text-white shadow-lg shadow-blue-900/20 transition-all hover:bg-blue-700 active:scale-95 md:px-6 md:py-3.5 md:text-base">
                               <BookOpen size={16} className="md:w-[18px] md:h-[18px]" /> Leer Ahora
                           </button>
                       </Link>
@@ -241,7 +248,7 @@ export const LatestUpdates = () => {
                       {/* BOTÓN GUARDAR */}
                       <button 
                           onClick={handleBookmark}
-                          className={`px-5 py-3 md:px-8 md:py-3.5 border text-sm md:text-base font-bold rounded-lg flex items-center gap-2 transition-all backdrop-blur-sm ${
+                          className={`flex w-full items-center justify-center gap-2 rounded-lg border px-4 py-3 font-montserrat text-sm font-bold backdrop-blur-sm transition-all md:px-6 md:py-3.5 md:text-base ${
                               isBookmarked 
                               ? 'bg-blue-600 border-blue-600 text-white' 
                               : 'home-theme-button-outline bg-white/5 hover:bg-white/10 border-white/10 text-white'

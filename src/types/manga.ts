@@ -20,6 +20,8 @@ export interface WPManga {
   ero_chaptertitle?: string;
   myCRED_sell_content?: { status: string; price: number };
   wpb_post_views_count?: number;
+  mm_original_cover?: string;
+  manga_cover?: string;
 
   categories: number[];
   
@@ -68,8 +70,11 @@ export interface MangaCapitulo {
   tituloOriginal?: string;
   fechaManga?: string;
   studio?: string;
+  author?: string;
   platform?: string;
   publishedAt?: string;
+  firstChapterId?: number;
+  chapterCount?: number;
   capitulosRecientes: Array<{
     id: number;
     numero: string;

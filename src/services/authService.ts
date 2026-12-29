@@ -1,3 +1,4 @@
+import { fetchData } from '../utils/fetchData';
 import { MANGAMUKAI_API } from '../config/api';
 
 const WP_AUTH = MANGAMUKAI_API;
@@ -29,6 +30,13 @@ export const getStoredUser = (): MMUser | null => {
 
 export const getStoredToken = (): string | null =>
   localStorage.getItem('mm_token') || sessionStorage.getItem('mm_token');
+
+export const getAuthCacheKey = (): string => {
+  const token = getStoredToken();
+  if (!token) return '';
+  const user = getStoredUser();
+  return `${user?.id ?? token}|${user?.isPremium || user?.is_premium ? 1 : 0}`;
+};
 
 const emitAuthChanged = () => {
   window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
@@ -132,7 +140,7 @@ export const refreshUser = async (): Promise<MMUser | null> => {
   const initialAvatar = getStoredUser()?.avatar;
 
   try {
-    const res = await fetch(`${WP_AUTH}/me`, {
+    const res = await fetchData(`${WP_AUTH}/me`, {
       credentials: 'include',
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -341,7 +349,7 @@ export const getUnlockedChapters = async (): Promise<Set<string>> => {
   if (!token) return new Set<string>();
 
   try {
-    const res = await fetch(`${WP_AUTH}/chapters/unlocked`, {
+    const res = await fetchData(`${WP_AUTH}/chapters/unlocked`, {
       credentials: 'include',
       headers: { Authorization: `Bearer ${token}` },
     });

@@ -1,3 +1,4 @@
+import { fetchData } from '../utils/fetchData';
 import { MANGAMUKAI_API } from '../config/api';
 import { clearStoredAuth, getStoredToken } from './authService';
 import type { ProfileSocialLinks } from './wordpressService';
@@ -100,7 +101,7 @@ const ensureResponse = async (response: Response): Promise<ApiPayload> => {
 };
 
 export const getPublicProfile = async (userId: string | number): Promise<PublicProfile> => {
-  const response = await fetch(`${MANGAMUKAI_API}/social/profile/${userId}`, {
+  const response = await fetchData(`${MANGAMUKAI_API}/social/profile/${userId}`, {
     credentials: 'include',
     headers: authHeaders(),
   });
@@ -110,7 +111,7 @@ export const getPublicProfile = async (userId: string | number): Promise<PublicP
 };
 
 export const getConversations = async (): Promise<{ conversations: Conversation[]; unread: number }> => {
-  const response = await fetch(`${MANGAMUKAI_API}/social/messages/conversations`, {
+  const response = await fetchData(`${MANGAMUKAI_API}/social/messages/conversations`, {
     credentials: 'include',
     headers: authHeaders(),
   });
@@ -119,7 +120,7 @@ export const getConversations = async (): Promise<{ conversations: Conversation[
 };
 
 export const getConversationMessages = async (userId: number, before?: number): Promise<{ messages: ChatMessage[]; hasMore: boolean }> => {
-  const response = await fetch(`${MANGAMUKAI_API}/social/messages/${userId}${before ? `?before=${before}` : ''}`, {
+  const response = await fetchData(`${MANGAMUKAI_API}/social/messages/${userId}${before ? `?before=${before}` : ''}`, {
     credentials: 'include',
     headers: authHeaders(),
     cache: 'no-store',
@@ -151,7 +152,7 @@ export const markConversationRead = async (userId: number): Promise<void> => {
 };
 
 export const getNotifications = async (): Promise<{ notifications: SocialNotification[]; unread: number }> => {
-  const response = await fetch(`${MANGAMUKAI_API}/social/notifications?limit=30`, {
+  const response = await fetchData(`${MANGAMUKAI_API}/social/notifications?limit=30`, {
     credentials: 'include',
     headers: authHeaders(),
   });

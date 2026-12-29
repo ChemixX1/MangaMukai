@@ -1,3 +1,4 @@
+import { fetchData } from '../utils/fetchData';
 import {
   clearStoredAuth,
   getStoredToken,
@@ -139,7 +140,7 @@ export const getWordPressProfile = async (
   if (!token) return fallback;
 
   try {
-    const res = await fetch(`${WP_API}/profile`, {
+    const res = await fetchData(`${WP_API}/profile`, {
       headers: authHeaders(),
     });
 

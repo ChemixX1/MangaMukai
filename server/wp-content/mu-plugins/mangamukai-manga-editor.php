@@ -256,14 +256,14 @@ add_action('save_post_manga', static function ($post_id) {
 function mm_chapter_cover_url($post_id): string {
     $stored = get_post_meta($post_id, MM_CH_COVER, true);
     if (is_numeric($stored) && (int) $stored > 0) {
-        $url = wp_get_attachment_url((int) $stored);
+        $url = mm_original_attachment_url((int) $stored);
         if ($url) return set_url_scheme($url, 'https');
     }
     if (is_string($stored) && filter_var($stored, FILTER_VALIDATE_URL)) {
-        return set_url_scheme($stored, 'https');
+        return set_url_scheme(mm_original_upload_url($stored), 'https');
     }
 
-    $featured = get_the_post_thumbnail_url($post_id, 'medium_large');
+    $featured = mm_original_attachment_url((int) get_post_thumbnail_id($post_id));
     return $featured ? set_url_scheme($featured, 'https') : '';
 }
 

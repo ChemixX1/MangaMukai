@@ -36,6 +36,20 @@ add_action('rest_api_init', function () {
         'schema' => null,
     ]);
 
+    register_rest_field('post', 'mm_original_cover', [
+        'get_callback' => static function ($post) {
+            $post_id = (int) $post['id'];
+            $series_id = (int) get_post_meta($post_id, 'ero_seri', true);
+            $series = $series_id > 0 ? get_post($series_id) : null;
+            if ($series && $series->post_type === 'manga' && $series->post_status === 'publish') {
+                $cover = mm_manga_original_cover(get_post_meta($series_id, 'manga_cover', true), (int) get_post_thumbnail_id($series_id));
+                if ($cover) return $cover;
+            }
+            return mm_manga_original_cover(get_post_meta($post_id, 'manga_cover', true), (int) get_post_thumbnail_id($post_id));
+        },
+        'schema' => ['type' => 'string', 'context' => ['view', 'edit', 'embed']],
+    ]);
+
     register_rest_route('mangamukai/v1', '/login', [
         'methods'             => 'POST',
         'callback'            => 'mm_handle_login',
@@ -525,49 +539,9 @@ function mm_handle_chapter_content(WP_REST_Request $req): WP_REST_Response
             ], 402);
     }
 
-    // M??todo 1: im??genes adjuntas al post (full-size, sin filtros de myCRED)
-    $attachments = get_posts([
-        'post_type'      => 'attachment',
-        'post_mime_type' => 'image',
-        'post_parent'    => $chapter_id,
-        'posts_per_page' => -1,
-        'orderby'        => 'menu_order date',
-        'order'          => 'ASC',
-    ]);
-
-    $image_urls = [];
-    foreach ($attachments as $att) {
-        // Preferir la imagen original; si no existe, usar la full de wp
-        $src = wp_get_attachment_url($att->ID);
-        if ($src) $image_urls[] = $src;
-    }
-
-    // M??todo 2: si no hay adjuntos, extraer URLs del shortcode/HTML del post
-    if (empty($image_urls) && !empty($post->post_content)) {
-        // Extraer <img src> del HTML raw (sin ejecutar filtros)
-        preg_match_all('/src=["\']([^"\']+\.(jpe?g|png|webp|gif))["\']/', $post->post_content, $m1);
-        foreach ($m1[1] as $url) {
-            if (filter_var($url, FILTER_VALIDATE_URL)) $image_urls[] = $url;
-        }
-
-        // Si a??n vac??o, renderizar shortcodes con contexto de post correcto
-        if (empty($image_urls)) {
-            $GLOBALS['post'] = $post;
-            setup_postdata($post);
-            $html = do_shortcode($post->post_content);
-            wp_reset_postdata();
-            preg_match_all('/src=["\']([^"\']+)["\']/', $html, $m2);
-            foreach ($m2[1] as $url) {
-                if (filter_var($url, FILTER_VALIDATE_URL) && preg_match('/\.(jpe?g|png|webp|gif)(\?|$)/i', $url)) {
-                    $image_urls[] = $url;
-                }
-            }
-        }
-    }
-
     return new WP_REST_Response([
         'success' => true,
-        'images'  => array_values(array_unique($image_urls)),
+        'images'  => mm_chapter_original_images($post),
         'is_paid' => $is_paid,
     ], 200);
 }
@@ -1075,7 +1049,7 @@ function mm_handle_series_chapters(WP_REST_Request $req): WP_REST_Response
 // ????????? REST: CAT??LOGO COMPLETO ??? optimizado con 3 queries en lote + cache ??????????????????
 function mm_handle_catalog(WP_REST_Request $req): WP_REST_Response
 {
-    $cache_key     = 'mm_catalog_v2';
+    $cache_key     = 'mm_catalog_v3';
     $cache_seconds = 900; // 15 minutos
 
     // Servir desde cach?? si existe y no se pide refresco
@@ -1090,7 +1064,7 @@ function mm_handle_catalog(WP_REST_Request $req): WP_REST_Response
     // ?????? QUERY 1: todos los mangas con thumbnail y meta (solo con cap??tulos) ????????????
     $posts = $wpdb->get_results("
         SELECT p.ID, p.post_title, p.post_date, p.post_modified, p.post_content,
-               REPLACE(att.guid, 'http://mangamukai.com', 'https://mangamukai.com') AS cover_url,
+               att.ID AS cover_id,
                pm_type.meta_value AS tipo,
                pm_status.meta_value AS ero_status,
                pm_cv.meta_value  AS custom_cover
@@ -1112,6 +1086,9 @@ function mm_handle_catalog(WP_REST_Request $req): WP_REST_Response
     if (empty($posts)) {
         return new WP_REST_Response(['success' => true, 'total' => 0, 'mangas' => []], 200);
     }
+
+    $cover_ids = array_unique(array_filter(array_map('intval', array_column($posts, 'cover_id'))));
+    if ($cover_ids) _prime_post_caches($cover_ids, false, true);
 
     $all_ids = array_column($posts, 'ID');
     $ids_in  = implode(',', array_map('intval', $all_ids));
@@ -1270,7 +1247,7 @@ function mm_handle_catalog(WP_REST_Request $req): WP_REST_Response
         $mangas[] = [
             'id'             => $pid,
             'titulo'         => $p['post_title'],
-            'portada'        => $p['custom_cover'] ?: ($p['cover_url'] ?: 'https://placehold.co/300x450/1a1a1a/FFF?text=Sin+Portada'),
+            'portada'        => mm_manga_original_cover($p['custom_cover'], (int) $p['cover_id']) ?: 'https://placehold.co/300x450/1a1a1a/FFF?text=Sin+Portada',
             'fecha'          => $latest_update_at,
             'published_at'   => $p['post_date'],
             'updated_at'     => $p['post_modified'],
@@ -1303,8 +1280,7 @@ function mm_handle_manga_detail(WP_REST_Request $req): WP_REST_Response
     }
 
     $thumb_id  = get_post_thumbnail_id($pid);
-    $cover_url = $thumb_id ? wp_get_attachment_url($thumb_id) : '';
-    $custom_cover = get_post_meta($pid, 'manga_cover', true);
+    $cover_url = mm_manga_original_cover(get_post_meta($pid, 'manga_cover', true), (int) $thumb_id);
 
     $tipo   = get_post_meta($pid, 'ero_type', true) ?: 'Manga';
     $status = get_post_meta($pid, 'ero_status', true) ?: '';
@@ -1329,7 +1305,7 @@ function mm_handle_manga_detail(WP_REST_Request $req): WP_REST_Response
         'id'          => $pid,
         'titulo'      => $post->post_title,
         'titulo_original' => $original_title,
-        'portada'     => $custom_cover ?: ($cover_url ?: 'https://placehold.co/300x450/1a1a1a/FFF?text=Sin+Portada'),
+        'portada'     => $cover_url ?: 'https://placehold.co/300x450/1a1a1a/FFF?text=Sin+Portada',
         'fecha'       => $post->post_date,
         'fecha_manga' => $manga_date,
         'studio'      => $studio,

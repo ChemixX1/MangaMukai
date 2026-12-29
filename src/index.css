@@ -74,12 +74,23 @@ html {
 }
 
 .home-theme-light .home-stage {
-  background: #f5f6f8;
+  --home-light-background: #f4f5f7;
+  background: var(--home-light-background);
   color: #0f172a;
 }
 
 .home-theme-light .home-main {
-  background: linear-gradient(180deg, #f5f6f8, #eef2f7) !important;
+  background: var(--home-light-background) !important;
+}
+
+.home-theme-light:not(.home-fixed-backdrop) .home-main :is(.home-popular, .home-latest) {
+  background-color: var(--home-light-background);
+}
+
+.home-fixed-backdrop .home-stage,
+.home-fixed-backdrop .home-block-hero,
+.home-fixed-backdrop .home-main {
+  background: transparent !important;
 }
 
 @keyframes home-block-reveal {
@@ -115,6 +126,10 @@ html {
   background: #fff !important;
   border-color: rgba(15, 23, 42, 0.1) !important;
   box-shadow: 0 18px 48px rgba(15, 23, 42, 0.08);
+}
+
+.home-theme-light .home-popular-card {
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.12);
 }
 
 .home-theme-light .home-theme-surface-alt {
@@ -224,15 +239,16 @@ html {
 }
 
 .home-theme-light .home-filter-strip.home-theme-surface {
-  background: #fff !important;
+  background: #f4f5f7 !important;
   border-color: rgba(15, 23, 42, 0.08) !important;
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08) !important;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.06) !important;
 }
 
-.home-theme-light .home-filter-button[data-active="false"] { background: #fff !important; }
+.home-theme-light .home-filter-button { border-color: rgba(15, 23, 42, 0.08) !important; }
+.home-theme-light .home-filter-button[data-active="false"] { background: #f4f5f7 !important; }
 .home-theme-light .home-filter-button[data-active="false"] .home-filter-label { color: #525252 !important; }
-.home-theme-light .home-filter-button[data-active="false"]:hover { background: #f3f4f6 !important; }
-.home-theme-light .home-filter-button[data-active="false"]:hover .home-filter-label { color: #0f172a !important; }
+.home-theme-light .home-filter-button[data-active="false"]:hover { background: #ebebeb !important; }
+.home-theme-light .home-filter-button[data-active="false"]:hover .home-filter-label { color: #171717 !important; }
 .home-theme-light .home-filter-button[data-active="true"] {
   background: #e5e7eb !important;
   border-color: rgba(15, 23, 42, 0.08) !important;
@@ -275,8 +291,12 @@ html {
   }
 }
 
-.home-theme-light .home-hero-chip-muted { color: #334155 !important; }
-.home-theme-light .home-hero-carousel-card { box-shadow: none !important; }
+.home-theme-light .home-hero-chip-muted { color: #000 !important; }
+.home-theme-light .home-hero-tag {
+  background: #fff !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+}
 .home-theme-light .home-men-section-title { color: #0f172a !important; }
 
 @property --home-scrim-background1 {
@@ -325,6 +345,44 @@ html {
   transition-duration: 700ms;
   transition-timing-function: cubic-bezier(.22, 1, .36, 1);
   transition-property: --home-scrim-background1, --home-scrim-background2;
+}
+
+.home-fixed-backdrop {
+  --home-men-split-y: 100vh;
+  --home-men-split-x: 72%;
+}
+
+.home-fixed-hero-backdrop-host {
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% var(--home-men-split-y),
+    calc(var(--home-men-split-x) + 20px) var(--home-men-split-y),
+    var(--home-men-split-x) calc(var(--home-men-split-y) + 20px),
+    0 calc(var(--home-men-split-y) + 20px)
+  );
+}
+
+.home-fixed-men-backdrop-host {
+  clip-path: polygon(
+    0 calc(var(--home-men-split-y) + 20px),
+    var(--home-men-split-x) calc(var(--home-men-split-y) + 20px),
+    calc(var(--home-men-split-x) + 20px) var(--home-men-split-y),
+    100% var(--home-men-split-y),
+    100% 100%,
+    0 100%
+  );
+}
+
+@media (min-width: 768px) {
+  .home-fixed-backdrop {
+    --home-men-split-x: 52%;
+  }
+}
+
+.home-fixed-backdrop .home-hero-theme-scrim {
+  --home-scrim-background1: color-mix(in lab, var(--home-project-background) 68%, transparent);
+  --home-scrim-background2: color-mix(in lab, var(--home-project-background) 80%, transparent);
 }
 
 .home-section-theme-scrim {
@@ -385,16 +443,15 @@ html {
   transition: filter 700ms cubic-bezier(.22, 1, .36, 1);
 }
 
-/* Inicio: baja el lienzo para conservar el logotipo incluido en la parte alta. */
+/* Inicio: sube el encuadre para evitar mostrar en exceso la parte superior de la imagen. */
 .home-main-hero-backdrop-image {
-  --home-backdrop-shift-y: 20px;
-  object-position: center 10%;
+  --home-backdrop-shift-y: 0px;
+  object-position: center 35%;
 }
 
 .home-theme-backdrop-base,
 .home-hero .home-theme-panel,
 .home-hero .home-theme-title,
-.home-hero .home-theme-button-outline,
 .home-hero .home-hero-description-panel,
 .home-hero .home-hero-description {
   transition-duration: 700ms !important;
@@ -412,8 +469,8 @@ html {
   }
 
   .home-main-hero-backdrop-image {
-    --home-backdrop-shift-y: 14px;
-    object-position: center 34%;
+    --home-backdrop-shift-y: 0px;
+    object-position: center 50%;
   }
 
   .home-showcase-cover-image {
@@ -451,36 +508,11 @@ html {
   }
 }
 
-.home-hero-layout {
-  max-width: 1920px;
-  padding-inline: 1.5rem;
-}
-
 @media (min-width: 1024px) {
-  .home-hero-layout {
-    padding-left: clamp(4rem, 5vw, 5.5rem);
-    padding-right: clamp(1.5rem, 3vw, 4rem);
-  }
-
   .home-men-copy-width {
     width: calc(100% + 1.25rem);
     max-width: calc(100% + 1.25rem);
   }
-}
-
-@media (min-width: 1024px) and (max-aspect-ratio: 8 / 5) {
-  .home-hero-layout {
-    gap: 1rem;
-    padding-left: clamp(3.5rem, 4.5vw, 4.75rem);
-    padding-right: clamp(2rem, 4vw, 4rem);
-  }
-
-  .home-hero-info { width: 47%; }
-  .home-hero-cards { width: 49%; }
-}
-
-@media (min-width: 1024px) and (min-aspect-ratio: 16 / 9) {
-  .home-hero-layout { gap: clamp(1.5rem, 2vw, 3rem); }
 }
 
 .home-theme-light .home-hero-heading,
@@ -496,17 +528,11 @@ html {
   color: #1f2937 !important;
 }
 
-/* Keep copy in one stable layout while the covers move. */
-.home-hero-description-panel { height: 162px; }
 .home-hero .home-hero-info .home-hero-description {
   transition-property: color;
 }
 @media (max-width: 1023px) {
-  .home-hero .hero-carousel-slide[data-position="0"] {
-    aspect-ratio: 260 / 390;
-  }
   .home-hero-description-panel {
-    height: 146px;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -514,12 +540,6 @@ html {
     filter: none;
     transition: none;
   }
-  /* Match the desktop cover framing instead of zooming and shifting it on phones. */
-  .home-hero .home-showcase-cover-image {
-    transform: none;
-    object-position: center;
-  }
-  .home-hero .shine-effect::after { display: none; }
 }
 .home-theme-light .home-men-showcase .home-men-feature-heading {
   color: #111827 !important;
@@ -533,9 +553,7 @@ html {
 .home-theme-light .home-men-description-copy {
   color: #1f2937 !important;
 }
-.home-theme-light .home-hero-primary-tag,
 .home-theme-light .home-men-primary-tag,
-.home-theme-light .home-hero-tag,
 .home-theme-light .home-men-tag { color: #000 !important; }
 
 .home-theme-light .home-men-showcase .home-men-tag {
@@ -571,7 +589,9 @@ html {
 
 /* Borde del contenedor de las tarjetas de "ultimas actualizaciones": un punto mas
    marcado para que no se pierda contra el fondo en ninguno de los dos temas. */
-.home-theme-light .manga-update-card { --tw-ring-color: rgba(15, 23, 42, 0.24) !important; }
+.home-theme-light .manga-update-card {
+  --tw-ring-color: rgba(15, 23, 42, 0.24) !important;
+}
 .home-theme-dark .manga-update-card { --tw-ring-color: rgba(255, 255, 255, 0.2) !important; }
 
 @keyframes home-popular-marquee {
@@ -655,6 +675,8 @@ html {
 ::view-transition-old(root) { animation-name: theme-root-fade-out; }
 ::view-transition-new(root) { animation-name: theme-root-fade-in; }
 
+.theme-transition-capture .home-fixed-backdrop-host,
+.theme-transition-capture .home-fixed-backdrop-host *,
 .theme-transition-capture .home-hero,
 .theme-transition-capture .home-hero *,
 .theme-transition-capture .home-filter-strip,
@@ -1387,19 +1409,31 @@ html.dark .auth-navbar-gradient::before {
   background: linear-gradient(to bottom, rgba(8, 8, 11, 0.99) 0%, rgba(8, 8, 11, 0.84) 48%, rgba(8, 8, 11, 0) 100%);
 }
 
-/* Barra rectangular sólida, separada del contenido al estilo de una red social. */
+/* Transparente en el tope; muestra su contenedor al volver a aparecer tras hacer scroll. */
 .site-navbar-surface {
   isolation: isolate;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.1);
-  background: rgba(255, 255, 255, 0.96);
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.site-navbar-surface[data-scrolled="true"] {
+  border-bottom-color: rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.86);
   box-shadow: 0 2px 12px rgba(15, 23, 42, 0.1);
   backdrop-filter: blur(18px) saturate(1.25);
 }
 
-html.dark .site-navbar-surface {
+html.dark .site-navbar-surface[data-scrolled="true"] {
   border-bottom-color: rgba(255, 255, 255, 0.1);
-  background: rgba(13, 14, 18, 0.96);
+  background: rgba(13, 14, 18, 0.86);
   box-shadow: 0 2px 16px rgba(0, 0, 0, 0.38);
+}
+
+@media (min-width: 1024px) {
+  .site-navbar-surface[data-scrolled="true"] { background: rgba(255, 255, 255, 0.72); }
+  html.dark .site-navbar-surface[data-scrolled="true"] { background: rgba(13, 14, 18, 0.72); }
 }
 
 .content-navbar-gradient {
@@ -2125,19 +2159,6 @@ html.dark .site-navbar-surface {
 .manga-detail-theme-light .manga-reaction-count.is-selected,
 .manga-detail-theme-dark .manga-reaction-count.is-selected { color: #ff4d88; }
 
-.manga-chapter-purchased-status {
-  color: rgba(255, 255, 255, 0.58);
-}
-
-.manga-chapter-list.is-light .manga-chapter-purchased-status {
-  color: rgba(0, 0, 0, 0.58);
-}
-
-.manga-chapter-purchased-icon {
-  width: 1.15rem;
-  height: 1.15rem;
-}
-
 .manga-detail-engagement-label {
   font-family: "Science Gothic", sans-serif;
   font-optical-sizing: auto;
@@ -2378,41 +2399,12 @@ html.dark .site-navbar-surface {
   letter-spacing: 0;
 }
 
-.manga-chapter-coin-value {
-  font-family: "Montserrat", sans-serif;
-  font-size: 0.875rem;
-  font-weight: 400;
-  line-height: 1;
-}
-
 .manga-chapter-free-access {
   font-family: "Montserrat", sans-serif;
   font-size: 0.875rem;
   font-weight: 400;
   line-height: 1;
   text-transform: uppercase;
-}
-
-/* "¡Gratis En!" del contador de desbloqueo: tinta holográfica que recorre el
-   texto. El contador que alterna con él se queda en Montserrat semibold. */
-.manga-free-holo {
-  background-image: linear-gradient(100deg, #ff2d78 0%, #f59e0b 18%, #06b6d4 36%, #7c3aed 54%, #ff2d78 72%, #f59e0b 90%, #06b6d4 100%);
-  background-size: 320% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent !important;
-  -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 0 5px rgba(124, 58, 237, 0.35));
-  animation: manga-free-holo 3.4s linear infinite;
-}
-
-@keyframes manga-free-holo {
-  from { background-position: 0% 50%; }
-  to { background-position: -320% 50%; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .manga-free-holo { animation: none; }
 }
 
 .manga-chapter-engagement {
@@ -2500,8 +2492,6 @@ html.dark .site-navbar-surface {
   background: rgba(0, 0, 0, 0.42);
 }
 
-.manga-chapter-list.is-dark .manga-chapter-access-icon { color: rgba(255, 255, 255, 0.68); }
-
 .manga-chapter-list.is-light .manga-chapter-header {
   border-color: rgba(0, 0, 0, 0.09);
 }
@@ -2548,8 +2538,6 @@ html.dark .site-navbar-surface {
   border-color: rgba(255, 77, 136, 0.24);
   background: rgba(255, 255, 255, 0.86);
 }
-
-.manga-chapter-list.is-light .manga-chapter-access-icon { color: #000; }
 
 .manga-chapter-list.is-light .manga-chapter-engagement { color: rgba(0, 0, 0, 0.58); }
 

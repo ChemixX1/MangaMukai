@@ -1,9 +1,16 @@
 import { useState, useEffect, useCallback, useLayoutEffect, useRef, useMemo } from "react";
-import { Play, Loader2, Bookmark, Eye, Sparkles } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Play, Loader2, Bookmark, Sparkles } from "lucide-react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import { useHomeData } from '../../context/HomeDataContext';
 import { useSavedMangas } from '../../hooks/useSavedMangas';
+import type { MangaCapitulo } from '../../types/manga';
+import { PaletteIcon } from '../manga/designIcons';
+import { collectionBadge, type CollectionBadge } from '../../utils/womenBlackWhite';
+import { toTitleCase } from '../../utils/titleCase';
+import { useHomeBackdropTarget } from './HomePageFrame';
+import '../../styles/home-hero.css';
 
 interface Manga {
   id: number | string;
@@ -13,6 +20,7 @@ interface Manga {
   tags: string[];
   description: string;
   type: string;
+  coverBadge: CollectionBadge;
   isNew: boolean;
   totalViews: number;
   rawDate: string;
@@ -37,7 +45,27 @@ const formatViews = (n: number) => {
   return String(n);
 };
 
-const heroTagClassName = "home-hero-tag home-theme-panel shrink-0 whitespace-nowrap rounded-sm border border-neutral-600 bg-black/60 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-white";
+const HeroViewsEyeIcon = ({ className }: { className?: string }) => (
+  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className={className}>
+    <path
+      fillRule="evenodd"
+      clipRule="evenodd"
+      d="M12 5C6.8 5 3.2 8.3 1.5 12C3.2 15.7 6.8 19 12 19C17.2 19 20.8 15.7 22.5 12C20.8 8.3 17.2 5 12 5ZM12 8A4 4 0 0 0 12 16A4 4 0 0 0 12 8Z"
+      fill="currentColor"
+    />
+    <circle cx="12" cy="12" r="2" fill="currentColor" />
+  </svg>
+);
+
+const heroTagClassName = "home-hero-tag shrink-0 whitespace-nowrap rounded-sm border border-white/20 bg-black px-2.5 py-1 text-[11px] font-bold tracking-wide text-white";
+
+const coverPositions = [
+  { offset: 0, y: -50, scale: 1 },
+  { offset: 96, y: -50, scale: 0.85 },
+  { offset: 177.5, y: -50, scale: 0.71 },
+  { offset: 240, y: -50, scale: 0.5 },
+];
+const visibleCoverDistance = 2;
 
 const FittingHeroTagRow = ({ tags }: { tags: string[] }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -87,15 +115,15 @@ const FittingHeroTagRow = ({ tags }: { tags: string[] }) => {
 
   return (
     <div ref={containerRef} className="relative w-full overflow-hidden">
-      <div className="flex w-full flex-nowrap items-center justify-center gap-1.5 lg:justify-start">
+      <div className="flex w-full flex-nowrap items-center justify-center gap-1.5">
         {tags.slice(0, visibleCount).map((tag, index) => (
-          <span key={`${tag}-${index}`} className={heroTagClassName}>{tag}</span>
+          <span key={`${tag}-${index}`} className={heroTagClassName}>{toTitleCase(tag)}</span>
         ))}
       </div>
 
       <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex w-max flex-nowrap items-center gap-1.5">
         {tags.map((tag, index) => (
-          <span key={`${tag}-${index}`} className={heroTagClassName}>{tag}</span>
+          <span key={`${tag}-${index}`} className={heroTagClassName}>{toTitleCase(tag)}</span>
         ))}
       </div>
     </div>
@@ -103,12 +131,12 @@ const FittingHeroTagRow = ({ tags }: { tags: string[] }) => {
 };
 
  
-const formatHeroItems = (mangasWP: any[]): Manga[] =>
+const formatHeroItems = (mangasWP: MangaCapitulo[]): Manga[] =>
   mangasWP
     .slice(0, 8)
     .map(item => {
       const tipoObra = item.tipo || "Manga";
-      const genresList = (item.genres && item.genres.length > 0) ? item.genres.map((g: unknown) => String(g)) : ["Romance"];
+      const genresList = item.genres?.length ? item.genres.map(String) : ["Romance"];
       // rawFecha = ISO date del servidor (antes del formateo a "22 abr")
       const rawDate = item.rawFecha || item.fecha || '';
       return {
@@ -119,6 +147,7 @@ const formatHeroItems = (mangasWP: any[]): Manga[] =>
         tags: [tipoObra, ...genresList].slice(0, 4),
         description: item.descripcion || "Una historia increíble te espera...",
         type: tipoObra,
+        coverBadge: collectionBadge(item),
         isNew: isNewManga(rawDate),
         totalViews: item.totalViews || 0,
         rawDate,
@@ -134,13 +163,16 @@ export default function Hero() {
   const [isInView, setIsInView] = useState(true);
   const heroRef = useRef<HTMLDivElement>(null);
   const [currentIndex, setCurrentIndex] = useState<number>(0);
-  const [isPaused, setIsPaused] = useState<boolean>(false);
+  const [isHovered, setIsHovered] = useState(false);
+  const [isFocused, setIsFocused] = useState(false);
   const [isPageVisible, setIsPageVisible] = useState<boolean>(true);
 
   const navigate = useNavigate();
   const { isSaved, toggle: toggleSaved } = useSavedMangas();
+  const backdropTarget = useHomeBackdropTarget();
 
-  const activeItem = items && items.length > 0 ? items[currentIndex % items.length] : null;
+  const activeIndex = items.length > 0 ? currentIndex % items.length : 0;
+  const activeItem = items[activeIndex];
   // Guardado real: mismo estado que la ficha y la página de guardados.
   const isBookmarked = activeItem ? isSaved(activeItem.id) : false;
 
@@ -171,11 +203,11 @@ export default function Hero() {
 
   // --- SLIDER LOGIC ---
   const nextSlide = useCallback(() => {
-    if (items.length > 0) setCurrentIndex((prev) => (prev === items.length - 1 ? 0 : prev + 1));
+    if (items.length > 0) setCurrentIndex((prev) => (prev + 1) % items.length);
   }, [items.length]);
 
   const prevSlide = useCallback(() => {
-    if (items.length > 0) setCurrentIndex((prev) => (prev === 0 ? items.length - 1 : prev - 1));
+    if (items.length > 0) setCurrentIndex((prev) => (prev - 1 + items.length) % items.length);
   }, [items.length]);
 
   useEffect(() => {
@@ -189,10 +221,10 @@ export default function Hero() {
   }, [nextSlide, prevSlide]);
 
   useEffect(() => {
-    if (isPaused || loading || items.length < 2 || !isPageVisible || !isInView || prefersReducedMotion) return;
-    const interval = setInterval(nextSlide, 6000);
-    return () => clearInterval(interval);
-  }, [nextSlide, isPaused, loading, items.length, isPageVisible, isInView, prefersReducedMotion]);
+    if ((!isMobile && isHovered) || isFocused || loading || items.length < 2 || !isPageVisible || !isInView || prefersReducedMotion) return;
+    const timeout = window.setTimeout(nextSlide, 6000);
+    return () => window.clearTimeout(timeout);
+  }, [nextSlide, activeIndex, isMobile, isHovered, isFocused, loading, items.length, isPageVisible, isInView, prefersReducedMotion]);
 
   // --- RENDERIZADO ---
 
@@ -204,220 +236,215 @@ export default function Hero() {
     tags: [],
     description: '',
     type: '',
+    coverBadge: null,
     isNew: false,
     totalViews: 0,
     rawDate: '',
   };
   const getRelativeIndex = (index: number) => {
     if (items.length === 0) return 0;
-    let delta = (index - currentIndex + items.length) % items.length;
+    let delta = (index - activeIndex + items.length) % items.length;
     if (delta > items.length / 2) delta -= items.length;
     return delta;
   };
 
   const carouselSlides = loading
-    ? [-1, 0, 1].map((relativeIndex, index) => ({
+    ? [-2, -1, 0, 1, 2].map((relativeIndex, index) => ({
         item: { ...skeletonItem, id: `loading-${index}` },
         relativeIndex,
         itemIndex: -1,
       }))
     : items.map((item, index) => ({ item, relativeIndex: getRelativeIndex(index), itemIndex: index }))
-        .filter(({ relativeIndex }) => Math.abs(relativeIndex) <= 2);
+        .filter(({ relativeIndex }) => Math.abs(relativeIndex) < coverPositions.length);
 
   if (!loading && items.length === 0) return null;
 
-  return (
-    <div ref={heroRef} className="home-hero relative h-[930px] w-full overflow-hidden bg-[#121212] text-white sm:h-[970px] lg:h-[710px]" onMouseEnter={() => { if (!isMobile) setIsPaused(true); }} onMouseLeave={() => { if (!isMobile) setIsPaused(false); }}>
-      
-      {/* BACKGROUND */}
-      <div className="home-hero-backdrop home-theme-backdrop-base absolute inset-0 z-0 bg-[#121212]">
-        {isMobile || prefersReducedMotion ? (
-          !loading && activeItem && <>
+  const backdropContent = (
+    <div className="home-hero-backdrop home-theme-backdrop-base absolute inset-0 z-0 bg-[#121212]">
+      {isMobile || prefersReducedMotion ? (
+        !loading && activeItem && <>
+          <img src={activeItem.backgroundHero} alt="" decoding="async" className="home-hero-backdrop-image home-main-hero-backdrop-image home-theme-backdrop-image h-full w-full object-cover" />
+          <div aria-hidden="true" className="home-hero-theme-scrim absolute inset-0" />
+        </>
+      ) : <AnimatePresence initial={false} mode="popLayout">
+        {!loading && activeItem && (
+          <motion.div key={activeItem.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.45 }} className="absolute inset-0">
             <img src={activeItem.backgroundHero} alt="" decoding="async" className="home-hero-backdrop-image home-main-hero-backdrop-image home-theme-backdrop-image h-full w-full object-cover" />
             <div aria-hidden="true" className="home-hero-theme-scrim absolute inset-0" />
-          </>
-        ) : <AnimatePresence initial={false} mode="popLayout">
-          {!loading && activeItem && (
-            <motion.div key={activeItem.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.45 }} className="absolute inset-0">
-              <img src={activeItem.backgroundHero} alt="" decoding="async" className="home-hero-backdrop-image home-main-hero-backdrop-image home-theme-backdrop-image h-full w-full object-cover" />
-              <div aria-hidden="true" className="home-hero-theme-scrim absolute inset-0" />
-            </motion.div>
-          )}
-        </AnimatePresence>}
-      </div>
+          </motion.div>
+        )}
+      </AnimatePresence>}
+    </div>
+  );
 
-      <div className="home-hero-layout desktop-content-shell relative z-10 mx-auto flex h-full w-full flex-col items-center justify-start gap-0 pt-20 lg:flex-row lg:justify-between lg:gap-8 lg:pt-0">
+  return (
+    <div
+      ref={heroRef}
+      className={`home-hero relative w-full overflow-hidden pb-3 text-white ${backdropTarget ? 'bg-transparent' : 'bg-[#121212]'}`}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      onFocus={() => setIsFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setIsFocused(false);
+      }}
+    >
+      
+      {/* BACKGROUND */}
+      {backdropTarget ? createPortal(backdropContent, backdropTarget) : backdropContent}
 
-        {/* INFO IZQUIERDA (SKELETON O REAL) */}
-        <div className="home-hero-info relative z-30 order-2 -mt-5 flex w-full flex-col items-center justify-start space-y-5 pt-0 lg:order-1 lg:mt-0 lg:w-[45%] lg:items-start lg:justify-center lg:pt-[72px]">
+      <div className="desktop-content-shell relative z-10 mx-auto flex w-full flex-col items-center gap-4 px-6 pt-20 sm:gap-6 lg:px-10 lg:pt-24">
+        <div className="home-hero-cards w-full" role="group" aria-label="Portadas destacadas">
+          {carouselSlides.map(({ item, relativeIndex, itemIndex }) => {
+            const distance = Math.abs(relativeIndex);
+            const isCenter = distance === 0;
+            const isVisible = distance <= visibleCoverDistance;
+            const side = Math.sign(relativeIndex);
+            const position = coverPositions[distance];
+
+            return (
+              <motion.div
+                key={item.id}
+                data-position={relativeIndex}
+                className="home-hero-cover-slide"
+                style={{
+                  zIndex: coverPositions.length - distance,
+                  pointerEvents: isVisible ? undefined : 'none',
+                }}
+                initial={false}
+                animate={{
+                  x: `${side * position.offset}%`,
+                  y: `${position.y}%`,
+                  scale: position.scale,
+                  opacity: isVisible ? 1 : 0,
+                }}
+                transition={prefersReducedMotion ? { duration: 0 } : {
+                  duration: 0.54,
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                aria-hidden={loading || !isVisible || undefined}
+                inert={loading || !isVisible}
+              >
+                <button
+                  type="button"
+                  disabled={loading || !isVisible}
+                  aria-current={isCenter && !loading ? 'true' : undefined}
+                  aria-label={isCenter ? `Ver ficha de ${item.title}` : `Mostrar ${item.title}`}
+                  className="home-hero-cover"
+                  onClick={() => {
+                    if (isCenter) navigate(`/manga/${item.id}`);
+                    else setCurrentIndex(itemIndex);
+                  }}
+                >
+                  {loading ? (
+                    <Loader2 aria-hidden="true" className="mx-auto h-8 w-8 animate-spin text-white/20 motion-reduce:animate-none" />
+                  ) : (
+                    <>
+                      <img
+                        src={item.coverImage}
+                        alt=""
+                        decoding="async"
+                        loading={isVisible ? undefined : 'lazy'}
+                        fetchPriority={isCenter ? 'high' : 'low'}
+                        className="h-full w-full object-cover"
+                      />
+                      {isCenter && <span className="home-hero-cover-caption">{item.type}</span>}
+                    </>
+                  )}
+                </button>
+              </motion.div>
+            );
+          })}
+        </div>
+
+        <div className="home-hero-info relative z-30 flex w-full max-w-4xl flex-col items-center gap-4">
           {loading ? (
              // SKELETON TEXTO
-             <div className="space-y-6 w-full flex flex-col items-center lg:items-start animate-pulse">
+             <div className="flex w-full max-w-2xl animate-pulse flex-col items-center gap-4 motion-reduce:animate-none">
                 <div className="h-6 w-24 bg-white/10 rounded skew-x-[-12deg]"></div>
                 <div className="h-12 w-3/4 bg-white/10 rounded"></div>
-                <div className="h-24 w-full bg-white/10 rounded"></div>
                 <div className="flex gap-2"><div className="h-6 w-16 bg-white/10 rounded"></div><div className="h-6 w-16 bg-white/10 rounded"></div></div>
+                <div className="h-24 w-full bg-white/10 rounded"></div>
                 <div className="flex gap-4"><div className="h-12 w-32 bg-white/10 rounded skew-x-[-20deg]"></div></div>
              </div>
           ) : (
             <>
-              <div className="space-y-3 w-full flex flex-col items-center lg:items-start">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <div className="home-hero-primary-tag bg-[#FF4D88] w-fit text-white px-2.5 py-1 text-[11px] font-black uppercase tracking-widest transform -skew-x-12">
+              <div className="flex w-full flex-col items-center gap-2.5">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <div className="home-hero-primary-tag flex h-6 w-fit items-center bg-[#FF008C] px-2.5 font-montserrat text-[11px] font-black uppercase leading-none tracking-widest text-white transform -skew-x-12">
                       {activeItem?.type}
                     </div>
+                    {activeItem?.coverBadge === 'bn' ? (
+                      <div className="flex h-6 w-fit items-center bg-zinc-100 px-2.5 font-montserrat text-[11px] font-bold leading-none tracking-wide text-black transform -skew-x-12">
+                        B&amp;N
+                      </div>
+                    ) : activeItem?.coverBadge === 'hot' ? (
+                      <div className="flex h-6 w-fit items-center bg-red-600 px-2.5 font-montserrat text-[11px] font-bold leading-none tracking-wide text-white transform -skew-x-12">
+                        Hot
+                      </div>
+                    ) : (
+                      <div className="home-hero-color-tag flex h-6 w-fit items-center gap-1 bg-mukai-purple px-2.5 font-montserrat text-[11px] font-black uppercase leading-none tracking-widest text-white transform -skew-x-12">
+                        <PaletteIcon size={16} className="shrink-0 [&>path]:stroke-current [&>path]:[stroke-width:0.45]" />
+                        <span>Color</span>
+                      </div>
+                    )}
                     {activeItem?.isNew && (
-                      <div className="flex items-center gap-1 bg-white text-black px-2 py-1 text-[10px] font-black uppercase tracking-widest transform -skew-x-12">
+                      <div className="flex h-6 items-center gap-1 bg-white px-2 text-[10px] font-black uppercase leading-none tracking-widest text-black transform -skew-x-12">
                         <Sparkles size={10} fill="currentColor" /> NUEVO
                       </div>
                     )}
                     {(activeItem?.totalViews ?? 0) > 0 && (
-                      <div className="home-hero-chip-muted home-theme-panel flex items-center gap-1 bg-white/10 border border-white/20 text-white/80 px-2 py-1 text-[10px] font-bold uppercase tracking-wider transform -skew-x-12">
-                        <Eye size={10} /> {formatViews(activeItem!.totalViews)}
+                      <div className="home-hero-chip-muted home-theme-panel flex h-6 w-fit items-center gap-1.5 border border-white/20 bg-white/10 px-2.5 font-montserrat text-[13px] font-bold uppercase leading-none tracking-wider text-white transform -skew-x-12">
+                        <HeroViewsEyeIcon className="h-[18px] w-[18px] shrink-0" />
+                        <span>{formatViews(activeItem!.totalViews)}</span>
                       </div>
                     )}
                   </div>
-                  <h2 className="home-hero-heading home-theme-title min-h-[54px] sm:min-h-[65px] lg:min-h-[54px] text-3xl sm:text-4xl lg:text-[30px] font-[1000] italic uppercase tracking-tighter leading-[0.9] text-white text-center lg:text-left drop-shadow-lg line-clamp-2">
-                    {activeItem?.title}
+                  <h2 className="home-hero-heading home-theme-title audiowide-library line-clamp-2 min-h-[2em] text-center text-3xl font-normal not-italic leading-tight tracking-[0.025em] text-white drop-shadow-lg sm:text-4xl lg:text-[40px]">
+                    {activeItem?.title ? toTitleCase(activeItem.title) : ''}
                   </h2>
               </div>
 
-              <div className="flex items-stretch max-w-2xl w-full">
-                <div className="w-1 bg-[#FF4D88] shrink-0 z-10 hidden lg:block" />
-                <div className="home-hero-description-panel relative grid flex-grow items-center rounded-lg border border-white/5 bg-white/[0.03] px-6 py-4 backdrop-blur-md min-h-[110px] lg:rounded-none lg:border-l-0">
-                    <p className="home-hero-description col-start-1 row-start-1 text-white text-[14px] lg:text-[16px] font-medium leading-relaxed text-justify line-clamp-5">
-                      {activeItem?.description}
-                    </p>
-                </div>
+              <div className="w-full">
+                <FittingHeroTagRow tags={activeItem?.tags || []} />
               </div>
 
-              <div className="space-y-6 w-full flex flex-col items-center lg:items-start">
-                  <div className="w-full px-4 lg:px-0">
-                    <FittingHeroTagRow tags={activeItem?.tags || []} />
-                  </div>
-                  <div className="!mt-8 flex flex-wrap justify-center gap-4 lg:justify-start">
-                    <button onClick={() => activeItem && navigate(`/manga/${activeItem.id}`)} className="flex h-[45px] -skew-x-[20deg] items-center border-2 border-[#FF4D88] bg-[#FF4D88] px-4 transition-all hover:border-[#e63f78] hover:bg-[#e63f78] active:scale-95">
-                      <div className="flex skew-x-[20deg] items-center gap-2 text-xs font-black uppercase tracking-widest text-white">
-                        <Play size={16} fill="currentColor" /> Leer Ahora
-                      </div>
-                    </button>
-                    <button onClick={handleBookmark} className={`home-theme-button-outline h-[45px] -skew-x-[20deg] px-4 flex items-center border-2 transition-all active:scale-95 ${isBookmarked ? 'bg-white/10 border-white text-white' : 'bg-transparent border-white/20 text-white/80 hover:bg-white/5 hover:text-white'}`}>
-                      <div className="skew-x-[20deg] flex items-center gap-2 font-black uppercase tracking-widest text-xs">
-                        <Bookmark size={16} fill={isBookmarked ? "currentColor" : "none"} /> {isBookmarked ? "Guardado" : "Guardar"}
-                      </div>
-                    </button>
-                  </div>
+              <div className="home-hero-description-panel relative grid w-full max-w-2xl place-items-center rounded-lg border border-white/5 bg-white/[0.03] px-5 py-3.5 backdrop-blur-md sm:px-6">
+                <p className="home-hero-description line-clamp-5 text-center text-sm font-medium leading-relaxed text-white lg:line-clamp-4 lg:text-base">
+                  {activeItem?.description}
+                </p>
               </div>
-            </>
-          )}
-        </div>
 
-        {/* CARDS DERECHA (3D SLIDER CON SKELETON) */}
-        <div className="home-hero-cards relative z-40 order-1 flex h-[400px] w-full items-center justify-center sm:h-[450px] lg:order-2 lg:h-[500px] lg:w-[50%]" style={{ perspective: isMobile || prefersReducedMotion ? 'none' : '1200px' }}>
-          <div className="relative mt-4 flex h-full w-full scale-[0.79] items-center justify-center sm:scale-[0.92] lg:mt-24 lg:translate-x-10 lg:scale-[0.94]" style={{ transformStyle: isMobile || prefersReducedMotion ? 'flat' : 'preserve-3d' }}>
-            {carouselSlides.map(({ item, relativeIndex, itemIndex }) => {
-              const isCenter = relativeIndex === 0;
-              const distance = Math.abs(relativeIndex);
-              const isAdjacent = distance === 1;
-              const isQueued = distance === 2;
-              const xOffset = isAdjacent ? relativeIndex * 76 : isQueued ? Math.sign(relativeIndex) * 4 : 0;
-              const depth = isCenter ? 70 : isAdjacent ? -80 : -250 - Math.min(distance, 4) * 18;
-              const scale = isCenter ? 1.11 : isAdjacent ? 0.98 : isQueued ? 0.86 : 0.8;
-              const opacity = distance <= 1 ? 1 : isQueued && !isMobile ? 0.14 : 0;
-              const rotateY = isAdjacent ? relativeIndex * -28 : isQueued ? relativeIndex * -8 : 0;
-              const zIndex = isCenter ? 30 : isAdjacent ? 20 : isQueued ? 10 : 0;
-
-              return (
-                <motion.div
-                  key={item.id}
-                  data-position={relativeIndex}
-                  className={`hero-carousel-slide group absolute left-1/2 top-1/2 aspect-[260/365] w-[192px] sm:w-[207px] lg:w-[260px] ${isAdjacent && !loading ? 'cursor-pointer' : 'cursor-default'}`}
-                  style={{
-                    transformStyle: isMobile || prefersReducedMotion ? 'flat' : 'preserve-3d',
-                    zIndex,
-                    pointerEvents: isAdjacent && !loading ? 'auto' : 'none',
-                  }}
-                  initial={false}
-                  animate={{
-                    x: `calc(-50% + ${xOffset}%)`,
-                    y: 'calc(-50% - 5%)',
-                    z: isMobile || prefersReducedMotion ? 0 : depth,
-                    scale,
-                    opacity,
-                    rotateY: isMobile || prefersReducedMotion ? 0 : rotateY,
-                  }}
-                  transition={prefersReducedMotion ? { duration: 0 } : isMobile ? { duration: 0.32, ease: [0.22, 1, 0.36, 1] } : {
-                    x: { type: 'spring', stiffness: 68, damping: 18, mass: 0.95 },
-                    y: { type: 'spring', stiffness: 68, damping: 18, mass: 0.95 },
-                    z: { type: 'spring', stiffness: 68, damping: 18, mass: 0.95 },
-                    scale: { type: 'spring', stiffness: 68, damping: 18, mass: 0.95 },
-                    rotateY: { type: 'spring', stiffness: 68, damping: 18, mass: 0.95 },
-                    opacity: { duration: 0.46, ease: [0.22, 1, 0.36, 1] },
-                  }}
-                  aria-hidden={distance > 1 || loading}
-                  onClickCapture={() => {
-                    if (!isAdjacent || loading) return;
-                    setIsPaused(true);
-                    setCurrentIndex(itemIndex);
-                  }}
-                >
-                  <button
-                    type="button"
-                    disabled={!isAdjacent || loading}
-                    aria-label={isAdjacent && !loading ? `Mostrar ${item.title}` : undefined}
-                    className={`home-hero-carousel-card home-theme-surface shine-effect relative block h-full w-full touch-manipulation overflow-hidden rounded-xl border-2 p-0 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white disabled:cursor-default ${loading ? 'animate-pulse border-white/10 bg-white/5' : 'border-white/40'}`}
-                  >
-                    {loading ? (
-                        // SKELETON CARD
-                        <div className="w-full h-full flex items-center justify-center">
-                            <Loader2 className="w-8 h-8 text-white/20 animate-spin" />
-                        </div>
-                    ) : (
-                        // REAL CARD
-                        <>
-                            <img src={item.coverImage} alt={`Portada del manga ${item.title}`} decoding="async" fetchPriority={isCenter ? 'high' : 'low'} className="home-showcase-cover-image h-full w-full object-cover" />
-                            <div className="absolute bottom-4 left-4">
-                                <span className="px-2 py-1 bg-[#FF4D88] text-[10px] font-black rounded uppercase shadow-md">{item.type}</span>
-                            </div>
-                        </>
-                    )}
-                  </button>
-                </motion.div>
-              );
-            })}
-          </div>
-
-          {!loading && items.length > 1 && (
-            <>
-              <button
-                type="button"
-                className="absolute inset-y-0 left-0 z-[80] hidden w-[34%] cursor-pointer bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white lg:block"
-                onClick={() => {
-                  setIsPaused(true);
-                  prevSlide();
-                }}
-                aria-label="Mostrar portada anterior"
-              />
-              <button
-                type="button"
-                className="absolute inset-y-0 right-0 z-[80] hidden w-[28%] cursor-pointer bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white lg:block"
-                onClick={() => {
-                  setIsPaused(true);
-                  nextSlide();
-                }}
-                aria-label="Mostrar portada siguiente"
-              />
+              <div className="grid w-full max-w-[332px] grid-cols-2 gap-4 font-montserrat">
+                <button onClick={() => activeItem && navigate(`/manga/${activeItem.id}`)} className="home-hero-cta flex h-[45px] w-full -skew-x-[20deg] items-center justify-center border-2 border-[#FF008C] bg-[#FF008C] px-4 font-montserrat shadow-[0_12px_16px_-8px_rgba(0,0,0,0.32)] transition-transform duration-200 ease-out hover:scale-[1.03] active:scale-95">
+                  <div className="flex skew-x-[20deg] items-center gap-2 whitespace-nowrap font-montserrat text-xs font-black uppercase tracking-widest text-white">
+                    <Play size={16} fill="currentColor" /> <span>Leer Ahora</span>
+                  </div>
+                </button>
+                <button onClick={handleBookmark} className={`home-hero-cta home-theme-button-outline flex h-[45px] w-full -skew-x-[20deg] items-center justify-center border px-4 font-montserrat shadow-[0_12px_16px_-8px_rgba(0,0,0,0.32)] transition-transform duration-200 ease-out hover:scale-[1.03] active:scale-95 ${isBookmarked ? 'bg-[#141416] border-white/40 text-white' : 'bg-[#141416] border-white/10 text-white'}`}>
+                  <div className="flex skew-x-[20deg] items-center gap-2 whitespace-nowrap font-montserrat text-xs font-black uppercase tracking-widest">
+                    <Bookmark size={16} fill={isBookmarked ? "currentColor" : "none"} /> <span>{isBookmarked ? "Guardado" : "Guardar"}</span>
+                  </div>
+                </button>
+              </div>
             </>
           )}
         </div>
       </div>
-      
-      {/* PUNTOS DE NAVEGACION */}
-      {!loading && (
-        <div className="absolute bottom-11 left-1/2 z-20 flex -translate-x-1/2 gap-2 sm:bottom-5 lg:bottom-8">
-            {items.map((_, i) => (
-            <button key={i} aria-label={`Mostrar portada ${i + 1}`} aria-current={i === currentIndex ? 'true' : undefined} onClick={() => setCurrentIndex(i)} className={`h-1.5 -skew-x-12 transition-all duration-500 ${i === currentIndex ? "w-10 bg-[#FF4D88]" : "w-4 bg-neutral-700 hover:bg-neutral-500"}`} />
-            ))}
+
+      {!loading && items.length > 1 && (
+        <div className="relative z-20 mx-auto mt-7 flex w-fit gap-2">
+          {items.map((item, index) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-label={`Mostrar portada ${index + 1}`}
+              aria-current={index === activeIndex ? 'true' : undefined}
+              onClick={() => setCurrentIndex(index)}
+              className="flex h-6 min-w-6 items-center justify-center"
+            >
+              <span aria-hidden="true" className={`h-1.5 -skew-x-12 transition-all duration-500 motion-reduce:transition-none ${index === activeIndex ? 'w-10 bg-[#FF008C]' : 'w-4 bg-neutral-500 hover:bg-neutral-400'}`} />
+            </button>
+          ))}
         </div>
       )}
     </div>

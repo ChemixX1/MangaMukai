@@ -8,6 +8,7 @@ import { preloadImages } from '../../utils/preloadImages';
 import { whenIdle } from '../../utils/whenIdle';
 import { filterYouthMen } from '../../utils/youthFilter';
 import type { MangaCapitulo } from '../../types/manga';
+import { RANKING_PERIODS, RankingPeriodFilter, type RankingPeriod } from './RankingPeriodFilter';
 
 // --- FUNCIONES DE ESTILO ---
 
@@ -57,6 +58,7 @@ const mergePopularItems = (...groups: CarouselManga[][]): CarouselManga[] => {
 
 interface YouthCarouselProps {
   youthOnly?: boolean;
+  homePeriodFilter?: boolean;
   /** Filtro adicional (función estable a nivel de módulo). */
   filterMangas?: (items: MangaCapitulo[]) => MangaCapitulo[];
   /** Color del ticket "Gratis" de cada tarjeta. */
@@ -68,7 +70,7 @@ interface YouthCarouselProps {
   minItemsForMotion?: number;
 }
 
-export const YouthCarousel = ({ youthOnly = false, filterMangas, freeTicketTone = 'pink', minItemsForMotion = 0 }: YouthCarouselProps = {}) => {
+export const YouthCarousel = ({ youthOnly = false, homePeriodFilter = false, filterMangas, freeTicketTone = 'pink', minItemsForMotion = 0 }: YouthCarouselProps = {}) => {
   const { latestMen, popularMenWeekly, popularMenHistorical, isReady } = useHomeData();
   // En el home solo mostramos mangas de tag Hombre y sin B&N/BN/HOT.
   const narrow = (items: MangaCapitulo[]) => {
@@ -87,9 +89,7 @@ export const YouthCarousel = ({ youthOnly = false, filterMangas, freeTicketTone 
   const [fillsViewport, setFillsViewport] = useState(true);
   const [conveyor, setConveyor] = useState<{ from: number; to: number; duration: number } | null>(null);
 
-  const [activeFilter, setActiveFilter] = useState("Semanal");
-
-  const filters = ["Semanal", "Mensual", "Histórico"];
+  const [activeFilter, setActiveFilter] = useState<RankingPeriod>('Semanal');
 
   const formatItems = (mangasWP: typeof latestMen): CarouselManga[] =>
     mangasWP.slice(0, 12).map(manga => {
@@ -260,9 +260,11 @@ export const YouthCarousel = ({ youthOnly = false, filterMangas, freeTicketTone 
               </h2>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center gap-4 w-full md:w-auto">
+          {homePeriodFilter ? (
+            <RankingPeriodFilter value={activeFilter} onChange={setActiveFilter} />
+          ) : (
             <div className="home-theme-surface flex bg-[#0f1115] p-1 rounded-lg border border-white/10 w-full sm:w-auto">
-                {filters.map((filter) => (
+                {RANKING_PERIODS.map((filter) => (
                 <button
                     key={filter}
                     onClick={() => setActiveFilter(filter)}
@@ -275,8 +277,7 @@ export const YouthCarousel = ({ youthOnly = false, filterMangas, freeTicketTone 
                 </button>
                 ))}
             </div>
-
-          </div>
+          )}
         </div>
 
         {/* SLIDER */}

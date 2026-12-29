@@ -67,9 +67,11 @@ function mm_discussion_comments($request) {
     }
     $user = get_current_user_id();
     if (!$user) return new WP_Error('mm_unauthorized','Inicia sesión.',['status'=>401]);
-    $content = trim(sanitize_textarea_field((string)$request['content']));
-    $length = function_exists('mb_strlen') ? mb_strlen($content) : strlen($content);
-    if (!$content || $length > 2000) return new WP_Error('mm_comment_invalid','Escribe entre 1 y 2000 caracteres.',['status'=>400]);
+    $allowed_tags = array_fill_keys(['b','strong','i','em','u','s','strike','br'], []);
+    $content = trim(wp_kses((string)$request['content'], $allowed_tags));
+    $plain = trim(html_entity_decode(wp_strip_all_tags($content), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+    $length = function_exists('mb_strlen') ? mb_strlen($plain) : strlen($plain);
+    if ($plain === '' || $length > 2000 || strlen($content) > 16000) return new WP_Error('mm_comment_invalid','Escribe entre 1 y 2000 caracteres.',['status'=>400]);
     $parent = absint($request['parent_id']);
     if ($parent && !$wpdb->get_var($wpdb->prepare("SELECT id FROM {$table} WHERE id=%d AND manga_id=%d AND chapter_id=%d",$parent,$manga,$chapter))) return new WP_Error('mm_comment_parent','La respuesta pertenece a otra conversación.',['status'=>400]);
     $now = current_time('mysql');
@@ -91,7 +93,7 @@ function mm_discussion_entity($request) {
     if ($request->get_method() !== 'POST') return rest_ensure_response(['success'=>true] + mm_discussion_reactions($type,$id));
     if (!$user) return new WP_Error('mm_unauthorized','Inicia sesión.',['status'=>401]);
     $reaction = sanitize_key((string)$request['reaction']);
-    $allowed = $type === 'comment' ? ['','like','love','haha','sad','fire'] : ['','like','love','haha','wow','sad','angry'];
+    $allowed = $type === 'comment' ? ['','like','love','haha','wow','sad','angry','fire'] : ['','like','love','haha','wow','sad','angry'];
     if (!in_array($reaction,$allowed,true)) return new WP_Error('mm_reaction_invalid','Reacción no válida.',['status'=>400]);
     $table = mm_social_table('entity_reactions');
     $wpdb->query('START TRANSACTION');

@@ -1,9 +1,13 @@
-import { useState, useEffect, useRef, useCallback, type MouseEvent as ReactMouseEvent } from "react";
+import { lazy, Suspense, useState, useEffect, useRef, useCallback, type MouseEvent as ReactMouseEvent } from "react";
 import { flushSync } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Menu, Search, X, AlarmClock, Bell, Coins, Crown, LogOut, MessageCircle, User as UserIcon, Bookmark, Moon, Sun, Flame } from "lucide-react";
-import { AlarmAlert, SearchModal, TimerModal } from "../modals";
+import { Menu, X, AlarmClock, Bell, Coins, Crown, LogOut, MessageCircle, User as UserIcon, Bookmark, Moon, Sun, Flame } from "lucide-react";
+import { AlarmAlert, TimerModal } from "../modals";
+import { SearchLensIcon } from "../ui/icons";
+import { OPEN_SEARCH_EVENT, openSearchPanel } from "../../hooks/useSearchTerm";
+import { OPEN_TIMER_EVENT } from "../../utils/timerEvent";
 import { DetailCoin3DIcon } from "../common";
+import { MangaMukaiWordmark } from "../common/MangaMukaiWordmark";
 import { ChatWindow, MessagesPanel, NotificationsPanel } from "../social";
 import { FOOTER_SOCIALS } from "./Footer";
 import { useTheme } from "../../hooks/useTheme";
@@ -29,6 +33,8 @@ import { PROFILE_UPDATED_EVENT, type ProfileUpdatedDetail } from "../../services
 
 // El modal vive montado una sola vez en App: aquí solo se precarga y se abre.
 const loadSubscriptionModal = () => import("../modals/SubscriptionModal");
+const loadSearchOverlay = () => import('./SearchOverlay');
+const SearchOverlay = lazy(() => loadSearchOverlay().then(({ SearchOverlay }) => ({ default: SearchOverlay })));
 
 const MOBILE_NAV_LINKS = [
   { name: "Inicio", href: "/" },
@@ -61,7 +67,8 @@ export const Navbar = () => {
   const isLightMode = theme === 'light';
   const isProfileRoute = location.pathname === '/perfil';
 
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchPanel, setSearchPanel] = useState<'unmounted' | 'open' | 'closed'>('unmounted');
+  const closeSearchPanel = useCallback(() => setSearchPanel((panel) => panel === 'open' ? 'closed' : panel), []);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const headerUsesDarkText = isLightMode;
   const [currentUser, setCurrentUser] = useState<MMUser | null>(getCurrentStoredUser);
@@ -81,6 +88,18 @@ export const Navbar = () => {
   const [timeLeft, setTimeLeft] = useState<number | null>(null);
   const [isTimerActive, setIsTimerActive] = useState(false);
   const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const showSearch = () => setSearchPanel('open');
+    window.addEventListener(OPEN_SEARCH_EVENT, showSearch);
+    return () => window.removeEventListener(OPEN_SEARCH_EVENT, showSearch);
+  }, []);
+
+  useEffect(() => {
+    const openTimer = () => setIsTimerModalOpen(true);
+    window.addEventListener(OPEN_TIMER_EVENT, openTimer);
+    return () => window.removeEventListener(OPEN_TIMER_EVENT, openTimer);
+  }, []);
 
   useEffect(() => {
     if (!isMobileMenuOpen) return;
@@ -284,7 +303,7 @@ export const Navbar = () => {
 
   const handleLogoClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
     setIsMobileMenuOpen(false);
-    setIsSearchOpen(false);
+    closeSearchPanel();
     setIsTimerModalOpen(false);
     setShowUserMenu(false);
     setShowMessages(false);
@@ -302,7 +321,8 @@ export const Navbar = () => {
   return (
     <>
       <header
-        className={`${isProfileRoute && !isMobileMenuOpen ? 'sticky' : 'fixed'} site-navbar-surface left-0 top-0 z-[100] w-full py-3 transition-transform duration-300 sm:py-3`}
+        data-scrolled={isMobileScrolled ? 'true' : 'false'}
+        className={`${isProfileRoute && !isMobileMenuOpen ? 'sticky' : 'fixed'} site-navbar-surface left-0 top-0 z-[100] w-full py-3 transition-[transform,background-color,border-color,box-shadow,backdrop-filter] duration-300 sm:py-3`}
         style={{ transform: isHeaderHidden ? 'translateY(-100%)' : 'translateY(0)' }}
       >
         <div className="desktop-content-shell max-w-[1400px] mx-auto px-4 sm:px-8 lg:px-16 flex justify-between items-center">
@@ -310,9 +330,7 @@ export const Navbar = () => {
             {/* 1. IZQUIERDA */}
             <div className="flex items-center gap-4 lg:gap-10"> 
               <Link to="/" onClick={handleLogoClick} className={`group h-10 items-center lg:-translate-y-0.5 ${isMobileMenuOpen ? 'invisible lg:visible flex' : 'flex'}`} aria-label="Volver al inicio de MangaMukai">
-                <span className={`select-none text-[22px] min-[390px]:text-2xl font-[1000] uppercase italic leading-none tracking-tighter transition-colors sm:text-3xl ${headerUsesDarkText ? 'text-black' : 'text-white'}`}>
-                    MANGA<span className="text-[#FF4D88]">MUKAI</span>
-                </span>
+                <MangaMukaiWordmark className={`text-[20px] min-[390px]:text-[22px] transition-colors sm:text-[28px] ${headerUsesDarkText ? 'text-black' : 'text-white'}`} />
               </Link>
 
               <nav className="hidden h-10 items-center gap-8 lg:-translate-y-0.5 lg:flex">
@@ -341,14 +359,17 @@ export const Navbar = () => {
                 
                 <div className={isMobileMenuOpen ? 'hidden lg:contents' : 'contents'}>
                 {/* Herramientas: la alarma móvil está en el menú principal. */}
-                <div className={`relative hidden items-center gap-0 min-[360px]:flex lg:gap-2 ${headerUsesDarkText ? 'border-zinc-200' : 'border-white/10'} lg:border-r lg:mr-1 lg:pr-6`}>
+                <div className={`relative flex items-center gap-0 lg:gap-2 ${headerUsesDarkText ? 'border-zinc-200' : 'border-white/10'} lg:border-r lg:mr-1 lg:pr-6`}>
                     <button 
-                        onClick={() => setIsSearchOpen(true)}
+                        type="button"
+                        onClick={() => openSearchPanel()}
+                        onPointerEnter={() => void loadSearchOverlay()}
+                        onFocus={() => void loadSearchOverlay()}
                         aria-label="Buscar mangas"
                         title="Buscar mangas"
                         className={`${headerUsesDarkText ? 'text-black hover:bg-black/5 hover:text-[#FF4D88]' : 'text-white hover:bg-white/10 hover:text-[#FF4D88]'} mr-1 rounded-full p-2 transition-colors lg:mr-0`}
                     >
-                        <Search size={20} strokeWidth={2.5} />
+                        <SearchLensIcon size={20} />
                     </button>
                     
                     <div className="relative hidden lg:block">
@@ -378,7 +399,7 @@ export const Navbar = () => {
                       onClick={handleThemeToggle}
                       title={theme === 'light' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
                       aria-label={theme === 'light' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
-                      className={`rounded-full p-2 transition-colors ${headerUsesDarkText ? 'text-black hover:bg-black/5 hover:text-[#FF4D88]' : 'text-white hover:bg-white/10 hover:text-[#FF4D88]'}`}
+                      className={`hidden rounded-full p-2 transition-colors min-[360px]:block ${headerUsesDarkText ? 'text-black hover:bg-black/5 hover:text-[#FF4D88]' : 'text-white hover:bg-white/10 hover:text-[#FF4D88]'}`}
                     >
                       {theme === 'light' ? <Moon size={20} strokeWidth={2.5} /> : <Sun size={20} strokeWidth={2.5} />}
                     </button>
@@ -593,7 +614,11 @@ export const Navbar = () => {
         activeTimer={timeLeft}
         isActive={isTimerActive}
       />
-      <SearchModal isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />
+      {searchPanel !== 'unmounted' && (
+        <Suspense fallback={null}>
+          <SearchOverlay open={searchPanel === 'open'} isLight={isLightMode} onClose={closeSearchPanel} />
+        </Suspense>
+      )}
       <AlarmAlert isOpen={isAlarmAlertOpen} onClose={() => setIsAlarmAlertOpen(false)} />
     </>
   );

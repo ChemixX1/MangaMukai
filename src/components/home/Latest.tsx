@@ -1,8 +1,11 @@
 import { useState, useEffect } from "react";
-import { Grid, Clock, Star } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useHomeData } from '../../context/HomeDataContext';
-import { MangaMetaBar, PaginationControls } from '../common';
+import { openSearchPanel } from '../../hooks/useSearchTerm';
+import { MangaMetaBar } from '../common';
+import { ViewAllIcon } from '../ui/icons';
+import { HomeMangaCardTitle, HomeMangaOngoingBadge, HomeMangaTypeBadge } from './HomeMangaCardDetails';
+import { HomePagination } from './HomePagination';
 import { useChapterAccess } from '../../hooks/useChapterAccess';
 
 const ITEMS_PER_PAGE = 18;
@@ -26,22 +29,12 @@ const timeAgo = (dateString: string) => {
 const isPublishedChapter = (chapter: { id: number; numero: string }) =>
   Number(chapter.numero) > 0 && Number(chapter.id) > 0;
 
-// Función para colores según tipo
-const getTypeColor = (type: string) => {
-    const t = type.toLowerCase();
-    if (t.includes('manhwa')) return "bg-purple-600";
-    if (t.includes('manhua')) return "bg-green-600";
-    if (t.includes('novel')) return "bg-blue-600";
-    return "bg-[#FF4D88]"; // Manga por defecto (Rosa)
-};
-
 interface LatestMangaItem {
   id: string | number;
   seriesId: string | number | null;
   title: string;
   coverImage: string;
   type: string;
-  rating?: number;
   chapters: Array<{
       id: number;
       numero: string;
@@ -68,7 +61,6 @@ export const Latest = () => {
         title: manga.titulo,
         coverImage: manga.portada,
         type: manga.tipo,
-        rating: 10,
         chapters: manga.capitulosRecientes.map(c => ({
           id: c.id,
           numero: c.numero,
@@ -124,22 +116,24 @@ export const Latest = () => {
         }
       `}</style>
 
-      {/* 🌸 FONDO DEGRADADO ROSA (Igual al azul pero en rosa) */}
-      <div className="absolute top-0 left-0 w-full h-32 bg-gradient-to-b from-[#FF4D88]/10 via-[#FF4D88]/5 to-transparent pointer-events-none"></div>
-
-      <div id="latest-women-grid" className="desktop-content-shell w-full max-w-[1600px] scroll-mt-24 mx-auto px-4 md:px-6 lg:px-12 pt-6">
+      <div id="latest-women-grid" className="desktop-content-shell home-popular-shell w-full max-w-[1600px] scroll-mt-24 mx-auto px-4 sm:px-5 lg:px-8 pt-6">
         
         {/* HEADER */}
-        <div className="flex justify-between items-end mb-8">
-             <h2 className="home-theme-title text-xl md:text-2xl lg:text-4xl font-[900] text-white uppercase italic tracking-tighter flex items-center gap-2 md:gap-3">
-                 <span className="text-[#FF4D88] drop-shadow-[0_0_10px_rgba(255,77,136,0.5)]">
-                    <Clock className="w-6 h-6 md:w-8 md:h-8" strokeWidth={3} />
-                 </span>
-                 ÚLTIMAS <span className="text-[#FF4D88]">ACTUALIZACIONES</span>
+        <div className="mb-8 flex items-center justify-between gap-4">
+             <h2 className="home-theme-title font-montserrat text-xl md:text-2xl lg:text-4xl font-[900] text-white uppercase italic tracking-tighter flex items-center gap-2 md:gap-3">
+                 <svg aria-hidden="true" width="48" height="48" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg" className="h-10 w-10 shrink-0 md:h-12 md:w-12">
+                    <path d="M17.9988 7.12H11.2188L13.9588 4.3C11.2288 1.6 6.80878 1.5 4.07878 4.2C3.43018 4.84059 2.91522 5.60358 2.56374 6.44471C2.21227 7.28584 2.03128 8.18839 2.03128 9.1C2.03128 10.0116 2.21227 10.9142 2.56374 11.7553C2.91522 12.5964 3.43018 13.3594 4.07878 14C6.80878 16.7 11.2288 16.7 13.9588 14C15.3188 12.65 15.9988 11.08 15.9988 9.1H17.9988C17.9988 11.08 17.1188 13.65 15.3588 15.39C11.8488 18.87 6.14878 18.87 2.63878 15.39C-0.861217 11.92 -0.891217 6.28 2.61878 2.81C4.30169 1.14275 6.57483 0.207398 8.94378 0.207398C11.3127 0.207398 13.5859 1.14275 15.2688 2.81L17.9988 0V7.12ZM9.49878 5V9.25L12.9988 11.33L12.2788 12.54L7.99878 10V5H9.49878Z" fill="currentColor" />
+                 </svg>
+                 <span>ÚLTIMAS <span className="text-[#FF008C]">ACTUALIZACIONES</span></span>
              </h2>
-             <Link to="/biblioteca?audience=mujer" className="home-theme-surface home-theme-title hidden md:flex items-center gap-2 px-6 py-2 rounded bg-[#1a1a1a] text-white font-bold uppercase text-sm hover:text-[#FF4D88] transition-colors border border-transparent hover:border-[#FF4D88]">
-                 <Grid size={18} /> VER TODO
-             </Link>
+             <button
+                 type="button"
+                 onClick={() => openSearchPanel()}
+                 className="hidden h-[39px] w-[122px] shrink-0 items-center rounded-lg border border-[#939393]/40 bg-white pl-[17.5px] font-montserrat text-sm font-medium text-black shadow-[0_4px_4px_rgba(0,0,0,0.25)] transition-colors hover:border-current dark:bg-black dark:text-white lg:flex"
+             >
+                 <ViewAllIcon size={21} className="shrink-0" />
+                 <span className="ml-[4.5px]">Ver todo</span>
+             </button>
         </div>
 
         {/* GRID */}
@@ -159,22 +153,17 @@ export const Latest = () => {
                         className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
                         loading="lazy"
                         />
-                        {/* ETIQUETA TIPO (IZQUIERDA) + RATING (DERECHA) */}
-                        <div className={`absolute bottom-2 left-2 ${getTypeColor(manga.type)} rounded-sm px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-white shadow-sm md:px-2 md:text-[9px]`}>
-                            {manga.type}
-                        </div>
-                        <div className="absolute bottom-2 right-2 flex items-center gap-0.5 rounded-sm bg-yellow-500 px-1.5 py-0.5 text-[8px] font-black text-black shadow-sm md:text-[9px]">
-                            <Star size={10} fill="currentColor" strokeWidth={0} />
-                            <span>{manga.rating}</span>
+                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-black/40 to-transparent" />
+                        <div className="absolute bottom-2 left-1.5 right-2.5 flex items-center justify-between gap-0.5">
+                            <HomeMangaTypeBadge type={manga.type} />
+                            <HomeMangaOngoingBadge />
                         </div>
                     </Link>
                   </div>
 
                   {/* INFO */}
                   <div className="flex flex-col items-center text-center"> 
-                    <h3 className="manga-update-title home-theme-title flex h-12 md:h-[52px] w-full flex-none items-center justify-center px-3 py-1.5 text-[13px] md:text-[15px] font-[800] text-white leading-[1.15] uppercase tracking-tight group-hover:text-[#FF4D88] transition-colors font-sans">
-                      <span className="line-clamp-2">{manga.title}</span>
-                    </h3>
+                    <HomeMangaCardTitle title={manga.title} hoverClassName="group-hover:text-[#FF4D88]" />
 
                     {/* LISTA DE CAPÍTULOS — cada fila abre su capítulo en el
                         lector; sin capítulo publicado lleva a la ficha. */}
@@ -201,6 +190,8 @@ export const Latest = () => {
                                     chapter={cap.numero}
                                     isFree={cap.isFree}
                                     date={cap.dateLabel}
+                                    className="font-montserrat"
+                                    weightClassName="font-extrabold"
                                   />
                               </Link>
                           );
@@ -220,6 +211,8 @@ export const Latest = () => {
                                     chapter={cap.numero}
                                     isFree={cap.isFree}
                                     date={cap.dateLabel}
+                                    className="font-montserrat"
+                                    weightClassName="font-extrabold"
                                   />
                               </Link>
                           );
@@ -230,11 +223,10 @@ export const Latest = () => {
             ))}
         </div>
         {chapterAccessModal}
-        <PaginationControls
+        <HomePagination
           currentPage={currentPage}
           totalPages={totalPages}
           onPageChange={setCurrentPage}
-          accent="pink"
           scrollTargetId="latest-women-grid"
         />
       </div>

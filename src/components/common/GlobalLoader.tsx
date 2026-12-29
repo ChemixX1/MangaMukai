@@ -238,10 +238,10 @@ export const GlobalLoader = () => {
               initial={{ opacity: 0, letterSpacing: '-0.07em' }}
               animate={{ opacity: 1, letterSpacing: '-0.045em' }}
               transition={{ duration: reduceMotion ? 0 : 0.45, ease: [0.22, 1, 0.36, 1] }}
-              className="inline-flex max-w-full items-center justify-center gap-[0.16em] whitespace-nowrap text-[clamp(2.5rem,10vw,4rem)] font-black italic leading-none"
+              className="inline-flex max-w-full items-center justify-center gap-[0.16em] whitespace-nowrap font-montserrat text-[clamp(2.25rem,9vw,3.65rem)] font-black italic leading-none"
             >
               <span className={isLightMode ? 'text-[#111216]' : 'text-white'}>MANGA</span>
-              <span className="text-[#FF4D88]">MUKAI</span>
+              <span className="text-[#FF008C]">MUKAI</span>
             </motion.div>
 
             <div className="mt-6 flex items-center justify-center">

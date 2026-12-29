@@ -1,3 +1,4 @@
+import { fetchData } from '../utils/fetchData';
 import { MANGAMUKAI_API } from '../config/api';
 
 /**
@@ -71,7 +72,7 @@ export const fetchHomeBanners = (slot: BannerSlot): Promise<HomeBanner[]> => {
   const pending = bannerRequests.get(slot);
   if (pending) return pending;
 
-  const request = fetch(`${MANGAMUKAI_API}/banners?slot=${slot}`, {
+  const request = fetchData(`${MANGAMUKAI_API}/banners?slot=${slot}`, {
     headers: { Accept: 'application/json' },
   })
     .then(async (response) => {

@@ -647,46 +647,6 @@ function mmfix_handle_buy_chapter(WP_REST_Request $req): WP_REST_Response
     ], 200);
 }
 
-function mmfix_extract_chapter_images(WP_Post $post): array
-{
-    $attachments = get_posts([
-        'post_type'      => 'attachment',
-        'post_mime_type' => 'image',
-        'post_parent'    => $post->ID,
-        'posts_per_page' => -1,
-        'orderby'        => 'menu_order date',
-        'order'          => 'ASC',
-    ]);
-
-    $image_urls = [];
-    foreach ($attachments as $att) {
-        $src = wp_get_attachment_url($att->ID);
-        if ($src) $image_urls[] = $src;
-    }
-
-    if (empty($image_urls) && !empty($post->post_content)) {
-        preg_match_all('/src=["\']([^"\']+\.(jpe?g|png|webp|gif)(\?[^"\']*)?)["\']/i', $post->post_content, $matches);
-        foreach ($matches[1] as $url) {
-            if (filter_var($url, FILTER_VALIDATE_URL)) $image_urls[] = $url;
-        }
-
-        if (empty($image_urls)) {
-            $GLOBALS['post'] = $post;
-            setup_postdata($post);
-            $html = do_shortcode($post->post_content);
-            wp_reset_postdata();
-            preg_match_all('/src=["\']([^"\']+)["\']/i', $html, $matches2);
-            foreach ($matches2[1] as $url) {
-                if (filter_var($url, FILTER_VALIDATE_URL) && preg_match('/\.(jpe?g|png|webp|gif)(\?|$)/i', $url)) {
-                    $image_urls[] = $url;
-                }
-            }
-        }
-    }
-
-    return array_values(array_unique($image_urls));
-}
-
 function mmfix_handle_chapter_content(WP_REST_Request $req): WP_REST_Response
 {
     $chapter_id = (int) ($req->get_param('id') ?? 0);
@@ -722,7 +682,7 @@ function mmfix_handle_chapter_content(WP_REST_Request $req): WP_REST_Response
 
     return new WP_REST_Response([
         'success' => true,
-        'images' => mmfix_extract_chapter_images($post),
+        'images' => mm_chapter_original_images($post),
         'is_paid' => $info['is_paid'],
     ], 200);
 }

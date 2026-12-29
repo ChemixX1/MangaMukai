@@ -27,8 +27,8 @@ La app y el sitio comparten una clave larga y aleatoria:
 1. La primera vez que ejecutas la app, crea
    `server/wp-content/mu-plugins/mangamukai-moderation-key.php` con la clave.
    Ese archivo está en `.gitignore`: nunca sube a GitHub.
-2. Como vive dentro de `server/`, el siguiente `npm run deploy` lo publica en el
-   servidor junto con el resto de PHP. Desde ese momento el sitio acepta las
+2. Instala el archivo de clave directamente en `wp-content/mu-plugins/` del
+   hosting. Desde ese momento el sitio acepta las
    consultas de la app (cabecera `X-MM-Moderation-Key`) y rechaza cualquier
    otra.
 3. La app lee la clave de ese mismo archivo cada vez que arranca, así que no
@@ -40,7 +40,7 @@ botón "Reintentar".
 ## Requisitos
 
 - Node.js 18 o superior.
-- Tener desplegados (con `npm run deploy`) el mu-plugin
+- Tener instalados en `wp-content/mu-plugins/` el mu-plugin
   `mangamukai-moderation-api.php` y el archivo de clave que genera la app.
 
 ## Uso
